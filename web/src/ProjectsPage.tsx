@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { projects, type ProjectSummary } from './api'
+import { projects, type Project, type ProjectSummary } from './api'
+import { projectProgress } from './progress'
 import { Button, ErrorBox, inputClass, usd } from './ui'
 
 export default function ProjectsPage() {
@@ -8,8 +9,18 @@ export default function ProjectsPage() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  // The list endpoint returns summaries; each story is loaded in full for its progress line.
+  const [full, setFull] = useState<Record<string, Project>>({})
+
   useEffect(() => {
-    projects.list().then(setList).catch((e: Error) => setError(e.message))
+    projects
+      .list()
+      .then((l) => {
+        setList(l)
+        for (const p of l)
+          projects.get(p.id).then((x) => setFull((f) => ({ ...f, [p.id]: x }))).catch(() => {})
+      })
+      .catch((e: Error) => setError(e.message))
   }, [])
 
   async function create(e: React.FormEvent) {
@@ -64,7 +75,10 @@ export default function ProjectsPage() {
             >
               <div className="pr-20 font-semibold">{p.title}</div>
               <div className="text-sm text-slate-600">{p.genre}</div>
-              <div className="mt-2 text-xs text-slate-500">
+              {full[p.id] && (
+                <div className="mt-2 text-xs font-medium text-indigo-700">{projectProgress(full[p.id]).line}</div>
+              )}
+              <div className="mt-1 text-xs text-slate-500">
                 {p.characters} characters · spent {usd(p.spentUsd)} · {new Date(p.updatedAt).toLocaleString()}
               </div>
             </a>
