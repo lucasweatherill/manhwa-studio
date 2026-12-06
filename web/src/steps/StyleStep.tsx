@@ -3,6 +3,22 @@ import { projects } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, inputClass } from '../ui'
 
+const presets = [
+  {
+    name: 'Toy brick (Lego style)',
+    prompt:
+      'toy plastic building-brick world, characters as brick minifigures with cylindrical heads, C-shaped hands and painted faces, studded bricks and plates for every surface, glossy ABS plastic with soft reflections, tilt-shift miniature photography look, bright saturated colours, playful family-friendly animated movie feel, no logos',
+  },
+  { name: 'Korean webtoon', prompt: 'full-colour Korean webtoon art, clean thin line art, soft cel shading with gradients, glowing highlights, cinematic lighting, beautiful detailed faces' },
+  { name: 'Black and white manga', prompt: 'classic black and white Japanese manga, crisp ink lines, screentone shading, dramatic speed lines, high contrast' },
+  { name: 'Anime cel', prompt: 'TV anime cel-shaded style, bold clean outlines, flat colours with hard shadows, vibrant palette, expressive eyes' },
+  { name: '3D animated film', prompt: 'stylised 3D animated feature film look, soft subsurface skin, expressive proportions, warm cinematic lighting, detailed textures' },
+  { name: 'Western comic book', prompt: 'American comic book art, heavy black inks, bold halftone colour, dynamic foreshortening, gritty heroic mood' },
+  { name: 'Watercolour storybook', prompt: 'soft watercolour storybook illustration, loose ink outlines, paper texture, gentle pastel washes' },
+  { name: 'Pixel art', prompt: '16-bit pixel art, limited palette, crisp pixels, retro video game scene' },
+  { name: 'Chibi', prompt: 'cute chibi style, big heads and small bodies, rounded shapes, bright pastel colours, comedic expressions' },
+]
+
 export default function StyleStep({ project, run }: StepProps) {
   const [busy, setBusy] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<number, string>>({})
@@ -118,6 +134,24 @@ export default function StyleStep({ project, run }: StepProps) {
             </article>
           )
         })}
+      </div>
+
+      <div className="mt-6 rounded-xl border border-dashed border-slate-300 bg-white p-4">
+        <h3 className="mb-1 text-sm font-semibold">Add a preset style</h3>
+        <p className="mb-2 text-xs text-slate-500">Adds it to the list above; then draw its sample like the others.</p>
+        <div className="flex flex-wrap gap-2">
+          {presets.map((p) => (
+            <button
+              key={p.name}
+              type="button"
+              disabled={busy !== null || project.styles.some((s) => s.name === p.name)}
+              onClick={() => act('preset', () => projects.addStyle(id, p.name, p.prompt))}
+              className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs text-slate-700 hover:border-indigo-400 disabled:opacity-40"
+            >
+              + {p.name}
+            </button>
+          ))}
+        </div>
       </div>
 
       {project.styles.length > 0 && (

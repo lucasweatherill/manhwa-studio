@@ -27,6 +27,17 @@ export const genreGroups: { name: string; items: string[] }[] = [
     ],
   },
   { name: 'Light', items: ['Comedy', 'Parody', 'Cozy fantasy'] },
+  {
+    name: 'Fan fiction',
+    items: [
+      'Fan fiction: Harry Potter', 'Fan fiction: Star Wars', 'Fan fiction: Marvel', 'Fan fiction: DC', 'Fan fiction: Lord of the Rings',
+      'Fan fiction: Game of Thrones', 'Fan fiction: The Witcher', 'Fan fiction: Percy Jackson', 'Fan fiction: Hunger Games',
+      'Fan fiction: Twilight', 'Fan fiction: Star Trek', 'Fan fiction: Doctor Who', 'Fan fiction: Pokemon', 'Fan fiction: Naruto',
+      'Fan fiction: One Piece', 'Fan fiction: Dragon Ball', 'Fan fiction: Attack on Titan', 'Fan fiction: Demon Slayer',
+      'Fan fiction: Jujutsu Kaisen', 'Fan fiction: My Hero Academia', 'Fan fiction: Solo Leveling', 'Fan fiction: Avatar: The Last Airbender',
+      'Fan fiction: Minecraft', 'Fan fiction: Sherlock Holmes', 'Fan fiction: Greek mythology',
+    ],
+  },
 ]
 
 /** Common tropes and themes; pick any number. */
@@ -96,6 +107,12 @@ export default function GenrePicker({ value, onChange }: { value: string; onChan
           {genreGroups.map((g) => (
             <div key={g.name}>
               <p className="mb-1 text-xs uppercase tracking-wide text-slate-500">{g.name}</p>
+              {g.name === 'Fan fiction' && (
+                <p className="mb-2 text-xs text-amber-700">
+                  Stories set in someone else's world. Monetised YouTube videos using a franchise's characters or names can get
+                  copyright claims, and the image model may soften famous characters. Original characters in the world are safest.
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 {g.items.map((item) => (
                   <button
