@@ -111,6 +111,7 @@ export const projects = {
   list: () => call<ProjectSummary[]>('/api/projects'),
   create: (title: string) => post<Project>('/api/projects', { title }),
   get: (id: string) => call<Project>(P(id)),
+  duplicate: (id: string) => post<Project>(`${P(id)}/duplicate`),
   saveStory: (id: string, story: StoryFields) => put<Project>(P(id), story),
   suggestStyles: (id: string) => post<Project>(`${P(id)}/styles/suggest`),
   drawStyle: (id: string, i: number) => post<Project>(`${P(id)}/styles/${i}/sample`),

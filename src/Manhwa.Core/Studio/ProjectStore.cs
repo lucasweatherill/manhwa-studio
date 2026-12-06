@@ -62,6 +62,35 @@ public sealed class ProjectStore(string dataDir)
         return project;
     }
 
+    /// <summary>
+    /// Copies a story with its settings, styles, characters and their pictures, so it can be tested again
+    /// without retyping. The episode is left out, and the copy's spend starts at zero.
+    /// </summary>
+    public async Task<Project> DuplicateAsync(string id, CancellationToken ct = default)
+    {
+        var source = await GetAsync(id, ct) ?? throw new KeyNotFoundException($"Project {id} not found.");
+        var copy = JsonSerializer.Deserialize<Project>(JsonSerializer.Serialize(source, Json), Json)!;
+        copy.Id = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("n")[..4];
+        copy.Title = source.Title + " (copy)";
+        copy.Episode = null;
+        copy.SpentUsd = 0;
+        copy.CreatedAt = copy.UpdatedAt = DateTimeOffset.UtcNow;
+        Directory.CreateDirectory(Folder(copy.Id));
+        var keep = source.Styles.Select(s => s.SampleFile)
+            .Concat(source.Characters.Select(c => c.PortraitFile))
+            .OfType<string>();
+        foreach (var name in keep)
+        {
+            var from = FilePath(id, name);
+            if (File.Exists(from))
+            {
+                File.Copy(from, FilePath(copy.Id, name), overwrite: true);
+            }
+        }
+        await SaveAsync(copy, ct);
+        return copy;
+    }
+
     /// <summary>Loads, changes and saves a project under a per-project lock, so background jobs and edits don't clash.</summary>
     public async Task<Project> UpdateAsync(string id, Action<Project> change, CancellationToken ct = default)
     {

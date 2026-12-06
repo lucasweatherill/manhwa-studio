@@ -1,4 +1,4 @@
-import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 
 type Variant = 'primary' | 'secondary' | 'ghost'
 const styles: Record<Variant, string> = {
@@ -136,3 +136,51 @@ export function ErrorBox({ message, onClose }: { message: string; onClose?: () =
 }
 
 export const usd = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`
+
+export type SaveState = 'saved' | 'pending' | 'saving' | 'error'
+
+/**
+ * Saves `value` shortly after it stops changing, and straight away when the component closes
+ * (e.g. switching tabs), so typed text is never lost.
+ */
+export function useAutosave<T>(value: T, save: (v: T) => Promise<unknown>, enabled = true, delay = 800): SaveState {
+  const [state, setState] = useState<SaveState>('saved')
+  const latest = useRef(value)
+  const saved = useRef(JSON.stringify(value))
+  const saveRef = useRef(save)
+  saveRef.current = save
+  latest.current = value
+
+  const flush = useRef(async () => {
+    const json = JSON.stringify(latest.current)
+    if (json === saved.current) return
+    saved.current = json
+    setState('saving')
+    try {
+      await saveRef.current(latest.current)
+      setState(JSON.stringify(latest.current) === json ? 'saved' : 'pending')
+    } catch {
+      saved.current = ''
+      setState('error')
+    }
+  })
+
+  useEffect(() => {
+    if (!enabled || JSON.stringify(value) === saved.current) return
+    setState('pending')
+    const t = setTimeout(() => void flush.current(), delay)
+    return () => clearTimeout(t)
+  }, [value, enabled, delay])
+
+  useEffect(() => {
+    const f = flush.current
+    return () => void f()
+  }, [])
+
+  return state
+}
+
+export function SaveBadge({ state }: { state: SaveState }) {
+  const text = { saved: 'All changes saved', pending: 'Unsaved changes...', saving: 'Saving...', error: 'Could not save. Will retry on next change.' }[state]
+  return <span className={`text-xs ${state === 'error' ? 'text-red-600' : 'text-slate-500'}`}>{text}</span>
+}

@@ -42,12 +42,27 @@ export default function ProjectsPage() {
       {list && list.length === 0 && <p className="text-slate-500">No stories yet. Start one above.</p>}
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {list?.map((p) => (
-          <li key={p.id}>
+          <li key={p.id} className="relative">
+            <button
+              type="button"
+              className="absolute right-3 top-3 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600 hover:border-indigo-400 hover:text-indigo-700"
+              title="Copy this story's settings, styles and characters (with their pictures) into a new story"
+              onClick={async () => {
+                try {
+                  const copy = await projects.duplicate(p.id)
+                  window.location.hash = `#/p/${copy.id}/story`
+                } catch (err) {
+                  setError((err as Error).message)
+                }
+              }}
+            >
+              Duplicate
+            </button>
             <a
               href={`#/p/${p.id}/story`}
               className="block rounded-xl border border-slate-200 bg-white p-4 hover:border-indigo-400"
             >
-              <div className="font-semibold">{p.title}</div>
+              <div className="pr-20 font-semibold">{p.title}</div>
               <div className="text-sm text-slate-600">{p.genre}</div>
               <div className="mt-2 text-xs text-slate-500">
                 {p.characters} characters · spent {usd(p.spentUsd)} · {new Date(p.updatedAt).toLocaleString()}

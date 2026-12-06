@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { projects, type StoryFields } from '../api'
 import type { StepProps } from '../ProjectPage'
-import { Button, Combo, Field, inputClass } from '../ui'
+import { Button, Combo, Field, SaveBadge, inputClass, useAutosave } from '../ui'
 import GenrePicker from './GenrePicker'
 
 /** Narration styles with an example line each. The name is what the story prompt receives. */
@@ -20,7 +20,7 @@ const narrationGuide: { name: string; about: string; example: string }[] = [
 ]
 const narrationStyles = narrationGuide.map((n) => n.name)
 
-export default function StoryStep({ project, run }: StepProps) {
+export default function StoryStep({ project, setProject, run }: StepProps) {
   const [form, setForm] = useState<StoryFields>({
     title: project.title,
     genre: project.genre,
@@ -30,7 +30,8 @@ export default function StoryStep({ project, run }: StepProps) {
     wordsPerPanel: project.wordsPerPanel,
   })
   const [saving, setSaving] = useState(false)
-  const set = (patch: Partial<StoryFields>) => setForm({ ...form, ...patch })
+  const set = (patch: Partial<StoryFields>) => setForm((f) => ({ ...f, ...patch }))
+  const saveState = useAutosave(form, (f) => projects.saveStory(project.id, f).then(setProject))
 
   const words = form.targetMinutes * 150
   const panels = Math.max(5, Math.round(words / Math.max(5, form.wordsPerPanel)))
@@ -96,8 +97,9 @@ export default function StoryStep({ project, run }: StepProps) {
           </Field>
         </div>
         <Button variant="primary" busy={saving} disabled={!form.premise.trim()} onClick={save}>
-          Save and choose an art style
+          Next: choose an art style
         </Button>
+        <span className="ml-3"><SaveBadge state={saveState} /></span>
       </div>
       <aside className="h-fit rounded-xl border border-slate-200 bg-white p-4 text-sm">
         <h3 className="mb-2 font-semibold">This episode</h3>

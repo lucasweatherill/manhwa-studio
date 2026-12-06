@@ -132,6 +132,9 @@ projects.MapGet("/", async (ProjectStore store, CancellationToken ct) =>
 projects.MapPost("/", async (NewProject req, ProjectStore store, CancellationToken ct) =>
     Results.Ok(await store.CreateAsync(req.Title, ct)));
 
+projects.MapPost("/{id}/duplicate", (string id, ProjectStore store, CancellationToken ct) =>
+    Handle(() => store.DuplicateAsync(id, ct)));
+
 projects.MapGet("/{id}", async (string id, ProjectStore store, IServiceProvider sp, CancellationToken ct) =>
 {
     var p = await store.GetAsync(id, ct);

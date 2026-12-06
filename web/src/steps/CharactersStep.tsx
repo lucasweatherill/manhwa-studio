@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { projects, type Character } from '../api'
 import type { StepProps } from '../ProjectPage'
-import { Button, Combo, Field, inputClass } from '../ui'
+import { Button, Combo, Field, inputClass, SaveBadge, useAutosave } from '../ui'
 
 const MAX = 10
 const options = {
@@ -35,11 +35,22 @@ const newCharacter = (n: number): Character => ({
   portraitApproved: false,
 })
 
-export default function CharactersStep({ project, run }: StepProps) {
+export default function CharactersStep({ project, setProject, run }: StepProps) {
   const id = project.id
   const [cast, setCast] = useState<Character[]>(project.characters)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
+  const castRef = useRef(cast)
+  castRef.current = cast
+  const saveState = useAutosave(
+    cast,
+    async (c) => {
+      const p = await projects.saveCharacters(id, c)
+      setProject(p)
+      if (JSON.stringify(castRef.current) === JSON.stringify(c)) setDirty(false)
+    },
+    dirty,
+  )
 
   // Take server changes (new portraits, suggestions) unless there are unsaved edits.
   useEffect(() => {
@@ -99,13 +110,10 @@ export default function CharactersStep({ project, run }: StepProps) {
         >
           Add character
         </Button>
-        <Button variant="primary" busy={busy === 'save'} disabled={busy !== null || !dirty} onClick={save}>
-          Save changes
-        </Button>
         <span className="text-sm text-slate-500">
           {cast.length} of {MAX} characters, {approved} portrait{approved === 1 ? '' : 's'} accepted
-          {dirty && ' (unsaved changes)'}
         </span>
+        <SaveBadge state={dirty ? saveState : 'saved'} />
       </div>
 
       {!style && (
