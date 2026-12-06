@@ -4,6 +4,7 @@ import type { StepProps } from '../ProjectPage'
 import { Button, Combo, Field, SaveBadge, inputClass, useAutosave } from '../ui'
 import GenrePicker from './GenrePicker'
 import ContentPicker from './ContentPicker'
+import PreviouslyPanel from './PreviouslyPanel'
 
 /** Narration styles with an example line each. The name is what the story prompt receives. */
 const narrationGuide: { name: string; about: string; example: string }[] = [
@@ -57,6 +58,7 @@ export default function StoryStep({ project, setProject, run }: StepProps) {
           <span className="mt-1 block text-xs text-slate-500">The art style samples and character outfits are based on this.</span>
         </div>
         <ContentPicker value={form.content} onChange={(content) => set({ content })} />
+        {project.previously && <PreviouslyPanel project={project} setProject={setProject} previously={project.previously} />}
         <Field label="Premise" hint="A paragraph is enough: who, where, what goes wrong, what's at stake.">
           <textarea
             className={`${inputClass} h-40`}

@@ -328,7 +328,7 @@ public sealed class StudioService(
             ? "None yet; invent what the story needs."
             : string.Join("\n", p.Characters.Select(c => $"- {c.Describe(null)} (role: {c.Role})"));
         return $"Title: {p.Title}\nGenre and themes: {p.Genre}\nNarration style: {Prompts.Narration(p.NarrationStyle)}\n" +
-               $"Premise: {p.Premise}\nMain characters:\n{cast}";
+               $"Premise: {p.Premise}\nMain characters:\n{cast}" + p.Previously?.PlannerBlock();
     }
 
     private static string OutlineSchema =>
@@ -1848,7 +1848,7 @@ public sealed class StudioService(
             : string.Join("\n", p.Characters.Select(c =>
                 $"- {c.Describe(null)} (role: {c.Role}). Outfits: " +
                 string.Join("; ", c.AllOutfits.Select(o => $"\"{o.Name}\" = {o.Description}"))));
-        return $"Title: {p.Title}\nGenre and themes: {p.Genre}\nPremise: {p.Premise}\nMain characters:\n{cast}";
+        return $"Title: {p.Title}\nGenre and themes: {p.Genre}\nPremise: {p.Premise}\nMain characters:\n{cast}" + p.Previously?.WriterBlock();
     }
 
     /// <summary>The plan up to and including one part (0-based); later parts, the ending and later looks are withheld.</summary>

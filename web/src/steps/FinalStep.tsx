@@ -329,6 +329,41 @@ export default function FinalStep({ project, setProject, run }: StepProps) {
         )}
         {f && f.costUsd > 0 && <p className="mt-3 text-xs text-slate-500">Spent on this page so far: {usd(f.costUsd)}</p>}
       </section>
+
+      {/* 4. Next season */}
+      <SequelSection project={project} run={run} />
     </div>
+  )
+}
+
+/** Starts the next season: a new story with this one's settings, styles and cast (in their latest look) and a recap. */
+function SequelSection({ project, run }: Pick<StepProps, 'project' | 'run'>) {
+  const [busy, setBusy] = useState(false)
+  const next = (project.previously?.season ?? 1) + 1
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <h3 className="font-semibold">4. What's next</h3>
+      <p className="text-sm text-slate-600">
+        Start season {next} as a new story: same genre, settings, art style and characters, each in their look from the end of
+        this story. The plan's recap and the story bible's facts carry over, so the new season picks up where this one ends.
+        Episodes and the video stay here. Free: no model is called.
+      </p>
+      <Button
+        className="mt-3"
+        variant="primary"
+        busy={busy}
+        onClick={async () => {
+          setBusy(true)
+          await run(async () => {
+            const sequel = await projects.startSequel(project.id)
+            window.location.hash = `#/p/${sequel.id}/story`
+            return sequel
+          })
+          setBusy(false)
+        }}
+      >
+        Start season {next}
+      </Button>
+    </section>
   )
 }

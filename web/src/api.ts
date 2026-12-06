@@ -176,7 +176,10 @@ export type Project = {
   spentUsd: number
   fullPanelCount: number
   updatedAt: string
+  previously?: Previously | null
 }
+/** For a sequel: what happened in the season before, given to the planner and writer. */
+export type Previously = { sourceId: string; sourceTitle: string; season: number; recap: string; facts: string[] }
 export type ContentSettings = {
   youTubeSafe: boolean
   romance: 'none' | 'suggestive' | 'explicit'
@@ -242,5 +245,7 @@ export const projects = {
   captions: (id: string, slot: number) => `${P(id)}/episode/${slot}/captions.srt`,
   finalCaptions: (id: string) => `${P(id)}/final/captions.srt`,
   setBurnCaptions: (id: string, burn: boolean) => put<Project>(`${P(id)}/captions`, { burn }),
+  startSequel: (id: string) => post<Project>(`${P(id)}/sequel`),
+  savePreviously: (id: string, recap: string, facts: string[]) => put<Project>(`${P(id)}/previously`, { recap, facts }),
   file: (id: string, name: string) => `${P(id)}/files/${encodeURIComponent(name)}`,
 }

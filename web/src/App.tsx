@@ -57,7 +57,7 @@ export default function App() {
         (route[0] === 'voices' ? (
           <VoicesPage />
         ) : route[0] === 'p' && route[1] ? (
-          <ProjectPage id={route[1]} step={route[2] ?? 'story'} />
+          <ProjectPage key={route[1]} id={route[1]} step={route[2] ?? 'story'} />
         ) : (
           <ProjectsPage />
         ))}

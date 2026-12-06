@@ -49,6 +49,9 @@ public sealed class Project
     /// <summary>The editor's latest notes on the outline. Advice only: nothing changes until the creator applies a note.</summary>
     public ArcReview? Review { get; set; }
 
+    /// <summary>For a sequel ("Season 2"): what happened before, given to the planner and the writer. Null for a first season.</summary>
+    public Previously? Previously { get; set; }
+
     /// <summary>Earlier versions of the arc, newest first, for undo.</summary>
     public List<StoryArc> ArcHistory { get; set; } = [];
     public decimal SpentUsd { get; set; }
