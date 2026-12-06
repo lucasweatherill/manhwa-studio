@@ -166,7 +166,8 @@ static async Task<Story> WriteStoryAsync(
         "hero: a fixed visual description of the main character (sex, age, race, hair colour, eye colour, " +
         "height, body style, outfit) reused in every image. " +
         "image_prompt: what is visible in the panel, in English, no dialogue, no text. " +
-        "narration: 20 to 25 words of hype-recap narration in present tense, written to be read aloud.";
+        "narration: 20 to 25 words of hype-recap narration in present tense, written to be read aloud. " +
+        Settings.ContentRules;
     var user = $"Write a 5-panel opening scene for this premise: {premise}";
 
     var extra = new JsonObject { ["reasoning"] = new JsonObject { ["effort"] = settings.StoryReasoningEffort } };
