@@ -15,6 +15,11 @@ const presets = [
   { name: '3D animated film', prompt: 'stylised 3D animated feature film look, soft subsurface skin, expressive proportions, warm cinematic lighting, detailed textures' },
   { name: 'Western comic book', prompt: 'American comic book art, heavy black inks, bold halftone colour, dynamic foreshortening, gritty heroic mood' },
   { name: 'Watercolour storybook', prompt: 'soft watercolour storybook illustration, loose ink outlines, paper texture, gentle pastel washes' },
+  {
+    name: 'Pop art',
+    prompt:
+      '1960s pop art comic style, bold thick black outlines, Ben-Day halftone dots, flat primary colours (red, yellow, blue) with hot pink accents, high-contrast graphic shading, dramatic close-ups, screen-print look, no text or speech bubbles',
+  },
   { name: 'Pixel art', prompt: '16-bit pixel art, limited palette, crisp pixels, retro video game scene' },
   { name: 'Chibi', prompt: 'cute chibi style, big heads and small bodies, rounded shapes, bright pastel colours, comedic expressions' },
 ]
