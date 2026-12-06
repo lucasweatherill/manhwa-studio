@@ -284,7 +284,7 @@ projects.MapPut("/{id}/characters/{cid}/approve", (string id, string cid, Approv
     }, ct)));
 
 projects.MapPost("/{id}/episode", (string id, StartEpisode req, IServiceProvider sp, CancellationToken ct) =>
-    Studio(sp, s => s.StartEpisodeAsync(id, req.Mode ?? "test", req.AudioOnly ?? false, ct)));
+    Studio(sp, s => s.StartEpisodeAsync(id, req.Mode ?? "test", req.AudioOnly ?? false, req.NewStory ?? false, ct)));
 
 projects.MapGet("/{id}/files/{name}", (string id, string name, ProjectStore store) =>
 {
@@ -395,4 +395,4 @@ internal sealed record ChooseStyle(int Index);
 
 internal sealed record Approve(bool Approved);
 
-internal sealed record StartEpisode(string? Mode, bool? AudioOnly);
+internal sealed record StartEpisode(string? Mode, bool? AudioOnly, bool? NewStory);

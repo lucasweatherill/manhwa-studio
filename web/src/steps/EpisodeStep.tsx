@@ -25,6 +25,7 @@ export default function EpisodeStep(props: StepProps) {
   const [status, setStatus] = useState<Status | null>(null)
   const [busy, setBusy] = useState(false)
   const [audioOnly, setAudioOnly] = useState(project.episode?.audioOnly ?? false)
+  const [newStory, setNewStory] = useState(false)
   const ep = project.episode
 
   useEffect(() => {
@@ -66,7 +67,8 @@ export default function EpisodeStep(props: StepProps) {
       if (!confirm(msg)) return
     }
     setBusy(true)
-    await run(() => projects.startEpisode(id, mode, audioOnly))
+    await run(() => projects.startEpisode(id, mode, audioOnly, newStory && ep?.mode === mode))
+    setNewStory(false)
     setBusy(false)
   }
 
@@ -135,6 +137,19 @@ export default function EpisodeStep(props: StepProps) {
                 {audioOnly ? 'Make full narration' : 'Make full episode'}
               </Button>
             </div>
+            {ep && ep.panels.length > 0 && !ep.isRunning && (
+              <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+                <p>
+                  Your {ep.mode === 'test' ? 'test' : 'full'} story ({ep.panels.length} panels) is kept. Making the{' '}
+                  {ep.mode === 'test' ? 'test' : 'full'} episode again, as video or voice only, reuses its script and any
+                  narration and panels already made, so you only pay for what's missing.
+                </p>
+                <label className="mt-2 flex items-center gap-2">
+                  <input type="checkbox" checked={newStory} onChange={(e) => setNewStory(e.target.checked)} />
+                  Write a new {ep.mode === 'test' ? 'test' : 'full'} story instead
+                </label>
+              </div>
+            )}
             {freeVoice && (
               <p className="text-xs text-amber-700">
                 The free voice model allows about 50 recordings a day (1,000 once you have bought $10 of OpenRouter

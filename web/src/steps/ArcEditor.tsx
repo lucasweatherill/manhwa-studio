@@ -9,6 +9,13 @@ const paceColour: Record<string, string> = {
   slow: 'bg-sky-400',
 }
 
+/** What the pace setting asks the writer for. */
+const paceHelp: Record<string, string> = {
+  fast: 'Fast pace: lots happens in few panels. Action, big reveals, cliffhangers; short punchy narration.',
+  medium: 'Medium pace: steady plot movement with some room for reactions and character moments.',
+  slow: 'Slow pace: fewer events per panel. Builds atmosphere, emotion, training or relationships; lets tension simmer.',
+}
+
 /** The story plan from the planning model, shown first on the Episode tab and editable before anything is written. */
 export default function ArcEditor({ project, setProject, run }: StepProps) {
   const id = project.id
@@ -79,8 +86,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
           </div>
           <p className={`mb-4 text-xs ${total === target ? 'text-slate-500' : 'text-amber-700'}`}>
             {total} panels, about {mins(total).toFixed(1)} minutes
-            {total !== target && ` (your target is ${target} panels / ${project.targetMinutes} min)`} · red = fast, amber =
-            medium, blue = slow · planned for {usd(arc.costUsd)}
+            {total !== target && ` (your target is ${target} panels / ${project.targetMinutes} min)`} · bar colours show story pace: red = fast, amber = medium, blue = slow · planned for {usd(arc.costUsd)}
           </p>
         </div>
       )}
@@ -98,23 +104,34 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
             const start = arc.parts.slice(0, i).reduce((n, x) => n + Number(x.panels), 0)
             return (
               <article key={i} className="rounded-lg border border-slate-200 p-3">
-                <div className="mb-2 grid gap-2 sm:grid-cols-[auto_1fr_120px_110px]">
-                  <span className="self-center text-sm font-semibold text-slate-500">Part {i + 1}</span>
-                  <input className={inputClass} value={p.title} onChange={(e) => setPart(i, { title: e.target.value })} />
-                  <select className={inputClass} value={p.pace} onChange={(e) => setPart(i, { pace: e.target.value })}>
-                    <option value="fast">Fast</option>
-                    <option value="medium">Medium</option>
-                    <option value="slow">Slow</option>
-                  </select>
-                  <input
-                    type="number"
-                    min={1}
-                    className={inputClass}
-                    value={p.panels}
-                    title="Panels in this part"
-                    onChange={(e) => setPart(i, { panels: Number(e.target.value) || 1 })}
-                  />
+                <div className="mb-2 grid items-end gap-2 sm:grid-cols-[auto_1fr_150px_110px]">
+                  <span className="pb-2 text-sm font-semibold text-slate-500">Part {i + 1}</span>
+                  <Field label="Part title">
+                    <input className={inputClass} value={p.title} onChange={(e) => setPart(i, { title: e.target.value })} />
+                  </Field>
+                  <Field label="Story pace">
+                    <select
+                      className={inputClass}
+                      value={p.pace}
+                      title={paceHelp[p.pace]}
+                      onChange={(e) => setPart(i, { pace: e.target.value })}
+                    >
+                      <option value="fast">Fast</option>
+                      <option value="medium">Medium</option>
+                      <option value="slow">Slow</option>
+                    </select>
+                  </Field>
+                  <Field label="Panels">
+                    <input
+                      type="number"
+                      min={1}
+                      className={inputClass}
+                      value={p.panels}
+                      onChange={(e) => setPart(i, { panels: Number(e.target.value) || 1 })}
+                    />
+                  </Field>
                 </div>
+                <p className="mb-1 text-xs text-slate-500">{paceHelp[p.pace]}</p>
                 <p className="mb-2 text-xs text-slate-500">
                   Panels {start + 1} to {start + Number(p.panels)} · about {mins(start).toFixed(1)} to{' '}
                   {mins(start + Number(p.panels)).toFixed(1)} min

@@ -169,6 +169,9 @@ public sealed class Episode
     /// <summary>Narration only: no panel images or video, one MP3 to listen to.</summary>
     public bool AudioOnly { get; set; }
 
+    /// <summary>The voice the narration was recorded with, so a reused story re-records only if the voice changed.</summary>
+    public string? Voice { get; set; }
+
     /// <summary>queued, story, images, voice, video, done, failed.</summary>
     public string Status { get; set; } = "queued";
 

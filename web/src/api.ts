@@ -146,7 +146,7 @@ export const projects = {
   saveArc: (id: string, arc: StoryArc) => put<Project>(`${P(id)}/arc`, arc),
   approvePortrait: (id: string, cid: string, approved: boolean) =>
     put<Project>(`${P(id)}/characters/${cid}/approve`, { approved }),
-  startEpisode: (id: string, mode: 'test' | 'full', audioOnly = false) =>
-    post<Project>(`${P(id)}/episode`, { mode, audioOnly }),
+  startEpisode: (id: string, mode: 'test' | 'full', audioOnly = false, newStory = false) =>
+    post<Project>(`${P(id)}/episode`, { mode, audioOnly, newStory }),
   file: (id: string, name: string) => `${P(id)}/files/${encodeURIComponent(name)}`,
 }

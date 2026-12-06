@@ -428,7 +428,12 @@ public sealed class StudioService(
 
     public bool IsRunning(string id) => _episodes.TryGetValue(id, out var t) && !t.IsCompleted;
 
-    public async Task<Project> StartEpisodeAsync(string id, string mode, bool audioOnly = false, CancellationToken ct = default)
+    /// <summary>
+    /// Starts an episode in the background. Unless <paramref name="newStory"/> is set, a story already written for the same
+    /// mode (test or full) is reused, with any narration and panels already made, so switching between video and
+    /// voice only never rewrites the story or pays twice.
+    /// </summary>
+    public async Task<Project> StartEpisodeAsync(string id, string mode, bool audioOnly = false, bool newStory = false, CancellationToken ct = default)
     {
         if (IsRunning(id))
         {
@@ -440,16 +445,41 @@ public sealed class StudioService(
         {
             throw new InvalidOperationException("Choose an art style first.");
         }
+        mode = mode == "full" ? "full" : "test";
         var panelCount = mode == "full" ? p.FullPanelCount : TestPanels;
-        var updated = await store.UpdateAsync(id, x => x.Episode = new Episode
-        {
-            Mode = mode == "full" ? "full" : "test",
-            AudioOnly = audioOnly,
-            Status = "story",
-            Progress = "Writing the story",
-            PanelCount = panelCount,
-        }, ct);
-        _episodes[id] = Task.Run(() => RunEpisodeAsync(id, panelCount, audioOnly));
+        var voice = settings.Load().Voice;
+        var previous = p.Episode;
+        var reuse = !newStory && previous is { Panels.Count: > 0 } && previous.Mode == mode;
+        var updated = await store.UpdateAsync(id, x => x.Episode = reuse
+            ? new Episode
+            {
+                Mode = mode,
+                AudioOnly = audioOnly,
+                Voice = voice,
+                Title = previous!.Title,
+                Status = "queued",
+                Progress = "Using the story already written",
+                PanelCount = previous.Panels.Count,
+                Panels = previous.Panels.Select(q =>
+                {
+                    // Narration recorded in another voice is recorded again.
+                    if (previous.Voice != voice)
+                    {
+                        q.AudioFile = null;
+                    }
+                    return q;
+                }).ToList(),
+            }
+            : new Episode
+            {
+                Mode = mode,
+                AudioOnly = audioOnly,
+                Voice = voice,
+                Status = "story",
+                Progress = "Writing the story",
+                PanelCount = panelCount,
+            }, ct);
+        _episodes[id] = Task.Run(() => RunEpisodeAsync(id, panelCount, audioOnly, reuse));
         return updated;
     }
 
@@ -458,6 +488,10 @@ public sealed class StudioService(
         var voiceSettings = settings.Load();
         for (var i = 0; i < panels.Count; i++)
         {
+            if (panels[i].AudioFile is { } done && File.Exists(store.FilePath(id, done)))
+            {
+                continue; // already recorded for this story in this voice
+            }
             var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, panels[i].Narration, voiceSettings.Voice));
             var file = $"ep-voice-{i + 1:000}.mp3";
             await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes);
@@ -470,7 +504,7 @@ public sealed class StudioService(
         }
     }
 
-    private async Task RunEpisodeAsync(string id, int panelCount, bool audioOnly)
+    private async Task RunEpisodeAsync(string id, int panelCount, bool audioOnly, bool reuse)
     {
         try
         {
@@ -499,7 +533,13 @@ public sealed class StudioService(
             List<EpisodePanel> panels;
             decimal storyCost;
             string? title;
-            if (p.Arc is { Parts.Count: > 0 } arc)
+            if (reuse && p.Episode is { Panels.Count: > 0 } existing)
+            {
+                panels = existing.Panels;
+                storyCost = 0;
+                title = existing.Title;
+            }
+            else if (p.Arc is { Parts.Count: > 0 } arc)
             {
                 (panels, storyCost) = await WriteFromArcAsync(id, p, arc, system, user, panelCount);
                 title = p.Title;
@@ -576,6 +616,11 @@ public sealed class StudioService(
                 await gate.WaitAsync();
                 try
                 {
+                    if (panel.ImageFile is { } already && File.Exists(store.FilePath(id, already)))
+                    {
+                        Interlocked.Increment(ref drawn); // drawn in an earlier run of this story
+                        return;
+                    }
                     var inPanel = p.Characters
                         .Where(c => panel.Characters.Any(n => n.Contains(c.Name, StringComparison.OrdinalIgnoreCase) ||
                                                               c.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
