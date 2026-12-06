@@ -19,27 +19,79 @@ public sealed class VoiceLibrary(OpenRouterClient client, string dataDir)
 
     public string DataDir { get; } = dataDir;
 
-    /// <summary>Voice list, from the local cache unless <paramref name="refresh"/> is set or none is cached.</summary>
+    /// <summary>
+    /// Voices for a model: Fish Audio's featured voices for Fish models (OpenRouter lists none for them), otherwise
+    /// the voice enum OpenRouter publishes for the model; plus any voices added by id. The OpenRouter list is cached
+    /// in {dataDir}/voices/speech-models.json until <paramref name="refresh"/> is set.
+    /// </summary>
     public async Task<IReadOnlyList<VoiceInfo>> GetVoicesAsync(string model, bool refresh = false, CancellationToken ct = default)
     {
-        var file = Path.Combine(ModelDir(model), "voices.json");
-        string? raw = null;
-        if (!refresh && File.Exists(file))
+        var voices = new List<VoiceInfo>();
+        if (FishVoices.Applies(model))
         {
-            raw = await File.ReadAllTextAsync(file, ct);
+            voices.AddRange(FishVoices.Featured);
         }
         else
         {
-            raw = await client.GetSpeechModelInfoAsync(model, ct);
+            var file = Path.Combine(DataDir, "voices", "speech-models.json");
+            string? raw;
+            if (!refresh && File.Exists(file))
+            {
+                raw = await File.ReadAllTextAsync(file, ct);
+            }
+            else
+            {
+                raw = await client.GetSpeechModelsAsync(ct);
+                if (raw is not null)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                    await File.WriteAllTextAsync(file, raw, ct);
+                }
+            }
             if (raw is not null)
             {
-                Directory.CreateDirectory(ModelDir(model));
-                await File.WriteAllTextAsync(file, raw, ct);
+                voices.AddRange(ParseVoices(raw, model));
             }
         }
 
-        var voices = raw is null ? [] : ParseVoices(raw);
-        return voices.Count > 0 ? voices : [new VoiceInfo("", "Default voice", "The model's default; OpenRouter listed no voices")];
+        voices.AddRange(await LoadCustomAsync(model, ct));
+        voices = voices.DistinctBy(v => v.Id).ToList();
+        return voices.Count > 0 ? voices : [new VoiceInfo("", "Default voice", "The model's default; OpenRouter lists no voices for it")];
+    }
+
+    /// <summary>Adds a voice by id (or a fish.audio voice link containing the id).</summary>
+    public async Task<VoiceInfo> AddCustomVoiceAsync(string model, string idOrLink, string? name, CancellationToken ct = default)
+    {
+        var id = ExtractId(idOrLink) ?? throw new ArgumentException("Paste a voice id, or a fish.audio voice link such as fish.audio/m/<id>.");
+        var voice = new VoiceInfo(id, string.IsNullOrWhiteSpace(name) ? null : name.Trim(), "added by you");
+        var list = (await LoadCustomAsync(model, ct)).Where(v => v.Id != id).Append(voice).ToList();
+        Directory.CreateDirectory(ModelDir(model));
+        await File.WriteAllTextAsync(CustomFile(model), System.Text.Json.JsonSerializer.Serialize(list), ct);
+        return voice;
+    }
+
+    private async Task<List<VoiceInfo>> LoadCustomAsync(string model, CancellationToken ct)
+    {
+        var file = CustomFile(model);
+        if (!File.Exists(file))
+        {
+            return [];
+        }
+        return System.Text.Json.JsonSerializer.Deserialize<List<VoiceInfo>>(await File.ReadAllTextAsync(file, ct)) ?? [];
+    }
+
+    private string CustomFile(string model) => Path.Combine(ModelDir(model), "custom-voices.json");
+
+    /// <summary>A 32-character hex id on its own or inside a fish.audio URL; otherwise any plain token.</summary>
+    internal static string? ExtractId(string input)
+    {
+        var text = input.Trim();
+        var hex = System.Text.RegularExpressions.Regex.Match(text, "[0-9a-fA-F]{32}");
+        if (hex.Success)
+        {
+            return hex.Value.ToLowerInvariant();
+        }
+        return text.Length is > 0 and <= 100 && !text.Contains(' ') && !text.Contains('/') ? text : null;
     }
 
     public string SamplePath(string model, string voiceId) =>
@@ -82,69 +134,79 @@ public sealed class VoiceLibrary(OpenRouterClient client, string dataDir)
     private static string Safe(string s) =>
         string.Concat(s.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' ? c : '_'));
 
-    /// <summary>The discovery response shape is not documented, so search it for any "voices" array.</summary>
-    public static List<VoiceInfo> ParseVoices(string json)
+    /// <summary>
+    /// Reads the voice enum for one model from GET /audio/speech/models:
+    /// { data: [ { id, output_modalities: [ { supported_parameters: { voice: { type: "enum", values: [...] } } } ] } ] }.
+    /// A ":free" or other variant suffix on the model id is ignored when matching.
+    /// </summary>
+    public static List<VoiceInfo> ParseVoices(string json, string model)
     {
+        var baseId = model.Split(':')[0];
         var found = new List<VoiceInfo>();
-        Walk(JsonNode.Parse(json), found);
+        if (JsonNode.Parse(json)?["data"] is not JsonArray models)
+        {
+            return found;
+        }
+        foreach (var entry in models)
+        {
+            var id = Text(entry?["id"]);
+            if (id is null || !(id == model || id.Split(':')[0] == baseId))
+            {
+                continue;
+            }
+            foreach (var voiceParam in FindVoiceParams(entry))
+            {
+                if (voiceParam["values"] is not JsonArray values)
+                {
+                    continue;
+                }
+                foreach (var value in values)
+                {
+                    switch (value)
+                    {
+                        case JsonValue v when v.TryGetValue<string>(out var s):
+                            found.Add(new VoiceInfo(s, s, null));
+                            break;
+                        case JsonObject o when (Text(o["id"]) ?? Text(o["value"]) ?? Text(o["name"])) is { } vid:
+                            var details = string.Join(", ", new[] { "gender", "language", "accent", "description" }
+                                .Select(k => Text(o[k])).Where(t => !string.IsNullOrWhiteSpace(t)));
+                            found.Add(new VoiceInfo(vid, Text(o["name"]) ?? vid, details.Length > 0 ? details : null));
+                            break;
+                    }
+                }
+            }
+        }
         return found.DistinctBy(v => v.Id).ToList();
 
-        static void Walk(JsonNode? n, List<VoiceInfo> found)
+        static IEnumerable<JsonObject> FindVoiceParams(JsonNode? node)
         {
-            if (n is JsonObject obj)
+            if (node is JsonObject obj)
             {
                 foreach (var (key, value) in obj)
                 {
-                    if (key.Equals("voices", StringComparison.OrdinalIgnoreCase) && value is JsonArray arr)
+                    if (key == "voice" && value is JsonObject voice)
                     {
-                        foreach (var item in arr)
-                        {
-                            if (ToVoice(item) is { } v)
-                            {
-                                found.Add(v);
-                            }
-                        }
+                        yield return voice;
                     }
-                    else
+                    foreach (var nested in FindVoiceParams(value))
                     {
-                        Walk(value, found);
+                        yield return nested;
                     }
                 }
             }
-            else if (n is JsonArray array)
+            else if (node is JsonArray array)
             {
                 foreach (var child in array)
                 {
-                    Walk(child, found);
+                    foreach (var nested in FindVoiceParams(child))
+                    {
+                        yield return nested;
+                    }
                 }
             }
         }
 
-        static VoiceInfo? ToVoice(JsonNode? item)
-        {
-            if (item is JsonValue v && v.TryGetValue<string>(out var s))
-            {
-                return new VoiceInfo(s, null, null);
-            }
-            if (item is not JsonObject o)
-            {
-                return null;
-            }
-            var id = Text(o["id"]) ?? Text(o["voice_id"]) ?? Text(o["voice"]) ?? Text(o["name"]);
-            if (id is null)
-            {
-                return null;
-            }
-            var details = string.Join(", ", new[] { "gender", "language", "languages", "accent", "age", "description", "style" }
-                .Select(k => o[k] switch
-                {
-                    JsonArray a => string.Join("/", a.Select(Text).Where(t => t is not null)),
-                    var x => Text(x),
-                })
-                .Where(t => !string.IsNullOrWhiteSpace(t)));
-            return new VoiceInfo(id, Text(o["name"]) ?? Text(o["display_name"]), details.Length > 0 ? details : null);
-        }
-
-        static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
     }
+
+    private static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 }

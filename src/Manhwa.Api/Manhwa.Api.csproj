@@ -13,9 +13,13 @@
     <ProjectReference Include="..\Manhwa.Core\Manhwa.Core.csproj" />
   </ItemGroup>
 
-  <!-- Builds the React front end into wwwroot the first time (needs Node.js). Rebuild it with: cd web; npm run build -->
-  <Target Name="BuildWeb" BeforeTargets="Build" Condition="!Exists('$(MSBuildProjectDirectory)\wwwroot\index.html') And Exists('$(WebDir)\package.json')">
-    <Message Importance="high" Text="Building the web front end (first run only)..." />
+  <!-- Builds the React front end into wwwroot when its sources change (needs Node.js). -->
+  <ItemGroup>
+    <WebSources Include="$(WebDir)\src\**\*;$(WebDir)\index.html;$(WebDir)\package.json;$(WebDir)\vite.config.ts" />
+  </ItemGroup>
+  <Target Name="BuildWeb" BeforeTargets="Build" Condition="Exists('$(WebDir)\package.json')"
+          Inputs="@(WebSources)" Outputs="$(MSBuildProjectDirectory)\wwwroot\index.html">
+    <Message Importance="high" Text="Building the web front end..." />
     <Exec Command="npm install" WorkingDirectory="$(WebDir)" Condition="!Exists('$(WebDir)\node_modules')" />
     <Exec Command="npm run build" WorkingDirectory="$(WebDir)" />
   </Target>

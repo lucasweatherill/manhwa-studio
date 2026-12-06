@@ -33,6 +33,8 @@ export const api = {
   recordSample: (voiceId: string) =>
     call<{ recorded: boolean }>('/api/voices/sample', { method: 'POST', body: JSON.stringify({ voiceId }) }),
   sampleUrl: (voiceId: string) => `/api/voices/sample?voiceId=${encodeURIComponent(voiceId)}`,
+  addVoice: (idOrLink: string, name: string) =>
+    call<Voice>('/api/voices/custom', { method: 'POST', body: JSON.stringify({ idOrLink, name }) }),
   chooseVoice: (voiceId: string) =>
     call<Settings>('/api/settings/voice', { method: 'PUT', body: JSON.stringify({ voiceId }) }),
 }

@@ -177,10 +177,10 @@ public sealed class OpenRouterClient : IDisposable
         return new SpeechResult(bytes, generationId, cost, sw.Elapsed);
     }
 
-    /// <summary>Raw JSON from the speech model discovery endpoint (voices, formats).</summary>
-    public async Task<string?> GetSpeechModelInfoAsync(string model, CancellationToken ct = default)
+    /// <summary>Raw JSON listing every speech model with its supported parameters (including voice enums).</summary>
+    public async Task<string?> GetSpeechModelsAsync(CancellationToken ct = default)
     {
-        using var resp = await _http.GetAsync($"audio/speech/models/{model}", ct);
+        using var resp = await _http.GetAsync("audio/speech/models", ct);
         return resp.IsSuccessStatusCode ? await resp.Content.ReadAsStringAsync(ct) : null;
     }
 

@@ -92,6 +92,24 @@ api.MapGet("/voices/sample", (string? voiceId, AppSettingsStore store, IServiceP
     return File.Exists(path) ? Results.File(path, "audio/mpeg", enableRangeProcessing: true) : Results.NotFound();
 });
 
+// Adds a voice by id or fish.audio link (Fish voices are not listed by OpenRouter).
+api.MapPost("/voices/custom", async (CustomVoiceRequest req, AppSettingsStore store, IServiceProvider sp, CancellationToken ct) =>
+{
+    if (sp.GetService<VoiceLibrary>() is not { } library)
+    {
+        return NoKey();
+    }
+    try
+    {
+        var voice = await library.AddCustomVoiceAsync(store.Load().VoiceModel, req.IdOrLink ?? "", req.Name, ct);
+        return Results.Ok(voice);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+});
+
 api.MapPut("/settings/voice", async (VoiceChoice choice, AppSettingsStore store, CancellationToken ct) =>
     Results.Ok(await store.UpdateAsync(s => s with { Voice = string.IsNullOrEmpty(choice.VoiceId) ? null : choice.VoiceId }, ct)));
 
@@ -133,3 +151,5 @@ static IResult Upstream(OpenRouterException ex) => Results.Problem(
 internal sealed record SampleRequest(string? VoiceId);
 
 internal sealed record VoiceChoice(string? VoiceId);
+
+internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);

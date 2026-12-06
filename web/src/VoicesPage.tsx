@@ -8,6 +8,7 @@ export default function VoicesPage() {
   const [playing, setPlaying] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
   const [batchLimit, setBatchLimit] = useState(12)
+  const [newVoice, setNewVoice] = useState({ idOrLink: '', name: '' })
   const [batch, setBatch] = useState<{ done: number; total: number } | null>(null)
   const audio = useRef<HTMLAudioElement | null>(null)
   const stopBatch = useRef(false)
@@ -80,6 +81,18 @@ export default function VoicesPage() {
     setBatch(null)
   }
 
+  async function addVoice(e: React.FormEvent) {
+    e.preventDefault()
+    setError(null)
+    try {
+      await api.addVoice(newVoice.idOrLink, newVoice.name)
+      setNewVoice({ idOrLink: '', name: '' })
+      await load()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
   async function choose(voiceId: string) {
     try {
       const s = await api.chooseVoice(voiceId)
@@ -149,6 +162,31 @@ export default function VoicesPage() {
       </p>
 
       {error && <ErrorBox message={error} />}
+
+      <form onSubmit={addVoice} className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+        <span className="font-medium">Add a voice:</span>
+        <input
+          className="min-w-72 flex-1 rounded-lg border border-slate-300 px-3 py-2"
+          placeholder="Paste a fish.audio voice link or id"
+          value={newVoice.idOrLink}
+          onChange={(e) => setNewVoice({ ...newVoice, idOrLink: e.target.value })}
+        />
+        <input
+          className="w-40 rounded-lg border border-slate-300 px-3 py-2"
+          placeholder="Name (optional)"
+          value={newVoice.name}
+          onChange={(e) => setNewVoice({ ...newVoice, name: e.target.value })}
+        />
+        <button
+          className="rounded-lg border border-indigo-600 px-3 py-2 font-medium text-indigo-700 disabled:opacity-40"
+          disabled={!newVoice.idOrLink.trim()}
+        >
+          Add
+        </button>
+        <a className="text-indigo-700 hover:underline" href="https://fish.audio/discovery" target="_blank" rel="noreferrer">
+          Browse Fish voices
+        </a>
+      </form>
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-sm">

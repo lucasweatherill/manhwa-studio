@@ -226,58 +226,8 @@ static async Task SpeakAsync(
 
 static async Task<string?> DiscoverVoiceAsync(OpenRouterClient client, string model, string outDir)
 {
-    var info = await client.GetSpeechModelInfoAsync(model);
-    if (info is null)
-    {
-        Console.WriteLine($"  No voice list for {model}; using the model's default voice.");
-        return null;
-    }
-    var file = Path.Combine(outDir, $"voices-{model.Replace('/', '_').Replace(':', '_')}.json");
-    await File.WriteAllTextAsync(file, info);
-
-    // Shape is not documented; look for the first "voices" array and take its first id or string.
-    var first = FindFirstVoice(JsonNode.Parse(info));
-    Console.WriteLine($"  Voice list saved to {Path.GetFileName(file)}; using {first ?? "the default voice"}.");
-    return first;
-
-    static string? FindFirstVoice(JsonNode? node)
-    {
-        switch (node)
-        {
-            case JsonObject obj:
-                foreach (var (key, value) in obj)
-                {
-                    if (key.Equals("voices", StringComparison.OrdinalIgnoreCase) && value is JsonArray { Count: > 0 } arr)
-                    {
-                        var item = arr[0];
-                        if (item is JsonValue v && v.TryGetValue<string>(out var s))
-                        {
-                            return s;
-                        }
-                        if (item?["id"] is JsonValue idv && idv.TryGetValue<string>(out var id))
-                        {
-                            return id;
-                        }
-                    }
-                    var nested = FindFirstVoice(value);
-                    if (nested is not null)
-                    {
-                        return nested;
-                    }
-                }
-                return null;
-            case JsonArray array:
-                foreach (var child in array)
-                {
-                    var nested = FindFirstVoice(child);
-                    if (nested is not null)
-                    {
-                        return nested;
-                    }
-                }
-                return null;
-            default:
-                return null;
-        }
-    }
+    var voices = await new VoiceLibrary(client, Path.GetFullPath("data")).GetVoicesAsync(model);
+    var first = voices[0];
+    Console.WriteLine($"  Using voice {first.Name ?? first.Id} ({voices.Count} available; choose one in the web app's Voices page).");
+    return string.IsNullOrEmpty(first.Id) ? null : first.Id;
 }
