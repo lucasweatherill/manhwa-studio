@@ -8,6 +8,7 @@ import EpisodeStep from './steps/EpisodeStep'
 import ArcEditor from './steps/ArcEditor'
 import FinalStep from './steps/FinalStep'
 import VoicesPage from './VoicesPage'
+import WhatsNext, { doneTabs, useChosenVoice } from './WhatsNext'
 
 const steps = [
   { key: 'story', label: '1. Story' },
@@ -28,6 +29,7 @@ export type StepProps = {
 export default function ProjectPage({ id, step }: { id: string; step: string }) {
   const [project, setProject] = useState<Project | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const voice = useChosenVoice(step)
 
   const reload = useCallback(() => projects.get(id).then(setProject).catch((e: Error) => setError(e.message)), [id])
 
@@ -60,12 +62,14 @@ export default function ProjectPage({ id, step }: { id: string; step: string }) 
   if (!project) return error ? <ErrorBox message={error} /> : <p className="text-slate-500">Loading...</p>
 
   const props: StepProps = { project, setProject, run }
+  const done = doneTabs(project, voice)
   return (
     <section>
       <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-xl font-semibold">{project.title}</h2>
         <span className="text-sm text-slate-500">Spent on this story: {usd(project.spentUsd)}</span>
       </div>
+      <WhatsNext project={project} step={step} voice={voice} />
       <nav className="mb-6 flex flex-wrap gap-1 rounded-xl bg-slate-200/60 p-1">
         {steps.map((s) => (
           <a
@@ -76,6 +80,7 @@ export default function ProjectPage({ id, step }: { id: string; step: string }) 
             }`}
           >
             {s.label}
+            {done.has(s.key) && <span className="ml-1 text-green-600" title="Done">✓</span>}
           </a>
         ))}
       </nav>
