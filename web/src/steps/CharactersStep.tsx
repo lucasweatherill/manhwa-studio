@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { projects, type Character, type Project } from '../api'
+import { projects, type Character, type Project, type Pronunciation } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, Combo, Field, inputClass, SaveBadge, useAutosave } from '../ui'
 
@@ -402,6 +402,8 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
         ))}
       </div>
 
+      <PronunciationSection project={project} setProject={setProject} run={run} />
+
       {cast.length > 0 && (
         <div className="mt-6 flex justify-end">
           <Button
@@ -417,5 +419,130 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * How the narrator says names and made-up words. Only the text sent to the voice is respelled; panel narration and
+ * captions keep the real spelling.
+ */
+function PronunciationSection({ project, setProject, run }: StepProps) {
+  const id = project.id
+  const [list, setList] = useState<Pronunciation[]>(project.pronunciations ?? [])
+  const [dirty, setDirty] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [playing, setPlaying] = useState<number | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const audio = useRef<HTMLAudioElement | null>(null)
+  // Blank rows stay on screen while being filled in; the server stores only rows with a word.
+  const saveState = useAutosave(list, async (l) => setProject(await projects.savePronunciations(id, l)), dirty)
+
+  // Take server changes unless there are edits on screen.
+  useEffect(() => {
+    if (!dirty) setList(project.pronunciations ?? [])
+  }, [project.pronunciations, dirty])
+
+  useEffect(() => () => audio.current?.pause(), [])
+
+  function edit(i: number, patch: Partial<Pronunciation>) {
+    setList((l) => l.map((x, j) => (j === i ? { ...x, ...patch } : x)))
+    setDirty(true)
+  }
+
+  async function suggest() {
+    setBusy(true)
+    await run(async () => {
+      if (dirty) await projects.savePronunciations(id, list)
+      const p = await projects.suggestPronunciations(id)
+      setList(p.pronunciations)
+      setDirty(false)
+      return p
+    })
+    setBusy(false)
+  }
+
+  async function listen(i: number) {
+    audio.current?.pause()
+    if (playing === i) {
+      setPlaying(null)
+      return
+    }
+    const text = (list[i].sayAs || list[i].word).trim()
+    if (!text) return
+    setError(null)
+    setPlaying(i)
+    try {
+      const url = URL.createObjectURL(await projects.pronunciationSample(id, text))
+      const a = new Audio(url)
+      a.onended = () => {
+        URL.revokeObjectURL(url)
+        setPlaying((n) => (n === i ? null : n))
+      }
+      audio.current = a
+      await a.play()
+    } catch (e) {
+      setError(`Could not play the sample: ${(e as Error).message}`)
+      setPlaying(null)
+    }
+  }
+
+  return (
+    <section className="mt-8 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-semibold">Pronunciation</h3>
+        <SaveBadge state={dirty ? saveState : 'saved'} />
+      </div>
+      <p className="mb-3 text-sm text-slate-500">
+        How the narrator should say names and made-up words, e.g. Hae-in said as "Heh-in". Before each line is voiced,
+        every listed word (whole word, any capitals) is swapped for its spoken spelling. Captions and the story text keep
+        the real spelling.
+      </p>
+      <p className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        Lines already recorded keep the old pronunciation until they are recorded again: use "Re-record line" on a panel, or
+        make the part again with the story reused (that records only lines without a recording).
+      </p>
+      {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
+
+      {list.length > 0 && (
+        <div className="mb-3 space-y-2">
+          <div className="hidden gap-2 text-xs font-medium text-slate-500 sm:grid sm:grid-cols-[1fr_1fr_5.5rem_5rem]">
+            <span>Word as written</span>
+            <span>Say it as</span>
+          </div>
+          {list.map((x, i) => (
+            <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_5.5rem_5rem]">
+              <input className={inputClass} value={x.word} placeholder="e.g. Hae-in" onChange={(e) => edit(i, { word: e.target.value })} />
+              <input className={inputClass} value={x.sayAs} placeholder="e.g. Heh-in" onChange={(e) => edit(i, { sayAs: e.target.value })} />
+              <Button disabled={!(x.sayAs || x.word).trim()} onClick={() => listen(i)} title="Hear it in the chosen voice">
+                {playing === i ? 'Stop' : 'Listen'}
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setList((l) => l.filter((_, j) => j !== i))
+                  setDirty(true)
+                }}
+              >
+                Remove
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <Button busy={busy} disabled={busy || !project.premise.trim()} onClick={suggest}>
+          Suggest pronunciations
+        </Button>
+        <Button
+          onClick={() => {
+            setList((l) => [...l, { word: '', sayAs: '' }])
+            setDirty(true)
+          }}
+        >
+          Add word
+        </Button>
+      </div>
+    </section>
   )
 }

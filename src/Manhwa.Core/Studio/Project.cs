@@ -49,6 +49,9 @@ public sealed class Project
     /// <summary>The editor's latest notes on the outline. Advice only: nothing changes until the creator applies a note.</summary>
     public ArcReview? Review { get; set; }
 
+    /// <summary>How the narrator says names and made-up words. Applied only to the text sent to the voice model.</summary>
+    public List<Pronunciation> Pronunciations { get; set; } = [];
+
     /// <summary>Earlier versions of the arc, newest first, for undo.</summary>
     public List<StoryArc> ArcHistory { get; set; } = [];
     public decimal SpentUsd { get; set; }

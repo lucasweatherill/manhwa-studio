@@ -853,13 +853,14 @@ public sealed class StudioService(
     private async Task RecordNarrationAsync(string id, int part, List<EpisodePanel> panels)
     {
         var voiceSettings = settings.Load();
+        var pronunciations = (await Load(id, default)).Pronunciations;
         for (var i = 0; i < panels.Count; i++)
         {
             if (panels[i].AudioFile is { } done && File.Exists(store.FilePath(id, done)))
             {
                 continue; // already recorded for this story in this voice
             }
-            var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, panels[i].Narration, voiceSettings.Voice));
+            var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, Pronouncer.Apply(pronunciations, panels[i].Narration), voiceSettings.Voice));
             var file = $"{Prefix(part)}-voice-{i + 1:000}-{Stamp()}.mp3";
             await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes);
             panels[i].AudioFile = file; // the video step reads the names from this list
@@ -1169,9 +1170,10 @@ public sealed class StudioService(
     /// <summary>Records one panel's narration again, in the voice chosen now.</summary>
     public async Task<Project> RevoicePanelAsync(string id, int part, int index, CancellationToken ct = default)
     {
-        var (_, _, panel) = await PanelFor(id, part, index, ct);
+        var (p, _, panel) = await PanelFor(id, part, index, ct);
         var voiceSettings = settings.Load();
-        var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, panel.Narration, voiceSettings.Voice));
+        var speech = await WithRateLimitWait(() =>
+            client.SpeechAsync(voiceSettings.VoiceModel, Pronouncer.Apply(p.Pronunciations, panel.Narration), voiceSettings.Voice));
         var file = $"{Prefix(part)}-voice-{index + 1:000}-{Stamp()}.mp3";
         await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes, ct);
         return await store.UpdateAsync(id, x =>
@@ -1756,7 +1758,7 @@ public sealed class StudioService(
         var voiceSettings = settings.Load();
         for (var k = 0; k < added.Count; k++)
         {
-            var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, added[k].Narration, voiceSettings.Voice));
+            var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, Pronouncer.Apply(p.Pronunciations, added[k].Narration), voiceSettings.Voice));
             var file = $"{Prefix(slot)}-voice-fill-{Stamp()}-{k + 1}.mp3";
             await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes, ct);
             added[k].AudioFile = file;
@@ -1772,6 +1774,66 @@ public sealed class StudioService(
             ep.CostUsd += cost;
             y.SpentUsd += cost;
         }, ct);
+    }
+
+    // ---------- Pronunciation ----------
+
+    /// <summary>
+    /// The story model proposes how the narrator should say the characters' names and other unusual words, as phonetic
+    /// respellings. Adds only words not in the list yet, so the creator's own entries are kept.
+    /// </summary>
+    public async Task<Project> SuggestPronunciationsAsync(string id, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        RequirePremise(p);
+        var system =
+            "You help an English text-to-speech narrator say names correctly. Reply with one JSON object only, no markdown: " +
+            "{\"pronunciations\": [{\"word\": string, \"say_as\": string}]}. " +
+            "List every character name (and each part of a full name that may appear on its own) plus any made-up, foreign or " +
+            "unusual words (places, skills, ranks, items) from the story. word: exactly as written in the story. say_as: a simple " +
+            "phonetic respelling an English voice will read correctly, using plain letters and hyphens between syllables, with " +
+            "the stressed syllable in capitals only when stress matters (e.g. Hae-in -> Heh-in, Jin-woo -> Jin-woo, Seo -> Suh). " +
+            "Leave out ordinary English words and names any English speaker already says correctly. At most 30 entries.";
+        var known = p.Pronunciations.Count == 0 ? "none" : string.Join("; ", p.Pronunciations.Select(x => $"{x.Word} = {x.SayAs}"));
+        var cast = p.Characters.Count == 0 ? "none" : string.Join("; ", p.Characters.Select(c => $"{c.Name} ({c.Race})"));
+        var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nPremise: {p.Premise}\nCharacters: {cast}\n" +
+                   (p.Arc is { } arc ? $"Story plan: {arc.Logline}\n" : "") +
+                   $"Already listed (skip these): {known}";
+        var (json, cost) = await ChatJsonAsync(system, user, ct, maxTokens: 1500);
+
+        var suggested = (json["pronunciations"] as JsonArray ?? [])
+            .Select(x => new Pronunciation { Word = Str(x?["word"])?.Trim() ?? "", SayAs = Str(x?["say_as"])?.Trim() ?? "" })
+            .Where(x => x.Word.Length > 0 && x.SayAs.Length > 0)
+            .ToList();
+        return await store.UpdateAsync(id, x =>
+        {
+            x.Pronunciations = Pronouncer.Clean([.. x.Pronunciations, .. suggested]);
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
+    /// <summary>A short spoken sample of a respelling, in the chosen voice, so the creator can hear it before recording.</summary>
+    /// <remarks>The text is spoken as typed (it is already the respelling), not run through the list again.</remarks>
+    public async Task<SpeechResult> PronunciationSampleAsync(string id, string text, CancellationToken ct = default)
+    {
+        await Load(id, ct); // the story must exist; its spend is updated below
+        text = text.Trim();
+        if (text.Length == 0)
+        {
+            throw new ArgumentException("Type how the word should be said first.");
+        }
+        if (text.Length > 200)
+        {
+            throw new ArgumentException("Keep the sample short (up to 200 characters).");
+        }
+        var voiceSettings = settings.Load();
+        var speech = await WithRateLimitWait(() =>
+            client.SpeechAsync(voiceSettings.VoiceModel, text, voiceSettings.Voice, ct));
+        if (speech.CostUsd is > 0)
+        {
+            await store.UpdateAsync(id, x => x.SpentUsd += speech.CostUsd.Value, ct);
+        }
+        return speech;
     }
 
     // ---------- Helpers ----------
