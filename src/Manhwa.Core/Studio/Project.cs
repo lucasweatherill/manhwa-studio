@@ -33,6 +33,13 @@ public sealed class Project
     /// <summary>The finished parts joined into one upload, with chapters, title, description and thumbnail.</summary>
     public FinalCut? Final { get; set; }
 
+    /// <summary>
+    /// Story bible: facts established by each written part (key = part, 1-based), such as names, ranks, powers, items and
+    /// who knows what. The writer gets the facts from earlier parts only, so later parts stay consistent without
+    /// knowing the future.
+    /// </summary>
+    public Dictionary<int, List<string>> Bible { get; set; } = [];
+
     /// <summary>Earlier versions of the arc, newest first, for undo.</summary>
     public List<StoryArc> ArcHistory { get; set; } = [];
     public decimal SpentUsd { get; set; }

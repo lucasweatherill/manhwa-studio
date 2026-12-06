@@ -141,6 +141,7 @@ export type Project = {
   arcHistory: StoryArc[]
   partEpisodes: Record<string, Episode>
   final: FinalCut | null
+  bible: Record<string, string[]>
   styles: StyleOption[]
   chosenStyle: number | null
   characters: Character[]
@@ -195,6 +196,9 @@ export const projects = {
   redrawPanel: (id: string, part: number, index: number, imagePrompt?: string) =>
     post<Project>(`${P(id)}/episode/${part}/panels/${index}/redraw`, { imagePrompt }),
   revoicePanel: (id: string, part: number, index: number) => post<Project>(`${P(id)}/episode/${part}/panels/${index}/voice`),
+  fillBeat: (id: string, slot: number, part: number, beat: number) => post<Project>(`${P(id)}/episode/${slot}/fill`, { part, beat }),
+  saveBible: (id: string, part: number, facts: string[]) => put<Project>(`${P(id)}/bible/${part}`, { facts }),
+  collectBible: (id: string, part: number) => post<Project>(`${P(id)}/bible/${part}/collect`),
   buildFinal: (id: string, audioOnly: boolean) => post<Project>(`${P(id)}/final`, { audioOnly }),
   draftKit: (id: string) => post<Project>(`${P(id)}/final/kit`),
   saveKit: (id: string, kit: { title?: string; description?: string; tags?: string; thumbnailIdea?: string; thumbnailText?: string }) =>

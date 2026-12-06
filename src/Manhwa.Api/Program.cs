@@ -343,6 +343,26 @@ projects.MapPost("/{id}/episode/{part:int}/panels/{index:int}/redraw", (string i
 projects.MapPost("/{id}/episode/{part:int}/panels/{index:int}/voice", (string id, int part, int index, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.RevoicePanelAsync(id, part, index, ct)));
 
+projects.MapPost("/{id}/episode/{slot:int}/fill", (string id, int slot, FillBeat req, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.FillBeatAsync(id, slot, req.Part, req.Beat, ct)));
+
+projects.MapPut("/{id}/bible/{part:int}", (string id, int part, BibleFacts req, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        var facts = (req.Facts ?? []).Select(f => f.Trim()).Where(f => f.Length > 0).ToList();
+        if (facts.Count == 0)
+        {
+            p.Bible.Remove(part);
+        }
+        else
+        {
+            p.Bible[part] = facts;
+        }
+    }, ct)));
+
+projects.MapPost("/{id}/bible/{part:int}/collect", (string id, int part, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.CollectBibleAsync(id, part, ct)));
+
 projects.MapPost("/{id}/final", (string id, StartFinal req, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.StartFinalAsync(id, req.AudioOnly ?? false, ct)));
 
@@ -465,6 +485,8 @@ internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);
 internal sealed record NewProject(string? Title);
 
 internal sealed record ArcNote(string? Note);
+internal sealed record FillBeat(int Part, int Beat);
+internal sealed record BibleFacts(List<string>? Facts);
 internal sealed record PanelEdit(string? Narration, string? ImagePrompt);
 internal sealed record StartFinal(bool? AudioOnly);
 internal sealed record PublishKit(string? Title, string? Description, string? Tags, string? ThumbnailIdea, string? ThumbnailText);

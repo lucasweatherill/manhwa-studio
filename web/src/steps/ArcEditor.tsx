@@ -490,6 +490,8 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
             </div>
           </div>
 
+          <StoryBible project={project} setProject={setProject} run={run} />
+
           <div className="mt-4 rounded-lg bg-slate-50 p-3 text-sm">
             <p className="mb-1 font-medium">Character development</p>
             {changes.length === 0 ? (
@@ -577,5 +579,88 @@ function MakePart(props: {
         </a>
       )}
     </div>
+  )
+}
+
+/**
+ * Facts each written part established (names, ranks, powers, items, who knows what). Filled in automatically when a
+ * part's story is written; the writer of every later part is given them so the story stays consistent.
+ */
+function StoryBible({ project, setProject, run }: StepProps) {
+  const id = project.id
+  const parts = project.arc?.parts ?? []
+  const [text, setText] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(project.bible ?? {}).map(([k, v]) => [k, v.join('\n')])),
+  )
+  const [busy, setBusy] = useState<number | null>(null)
+  const serverText = JSON.stringify(project.bible ?? {})
+  // Facts collected on the server (after a part is written) replace the local copy.
+  useEffect(() => {
+    setText(Object.fromEntries(Object.entries(project.bible ?? {}).map(([k, v]) => [k, v.join('\n')])))
+  }, [serverText])
+  const saveState = useAutosave(
+    text,
+    async (t) => {
+      let latest: Project | null = null
+      for (const [k, v] of Object.entries(t)) {
+        const facts = v.split('\n').map((x) => x.trim()).filter(Boolean)
+        if (JSON.stringify(facts) !== JSON.stringify(project.bible?.[k] ?? [])) latest = await projects.saveBible(id, Number(k), facts)
+      }
+      if (latest) setProject(latest)
+    },
+    true,
+  )
+  const total = Object.values(project.bible ?? {}).reduce((n, v) => n + v.length, 0)
+  const written = (n: number) =>
+    (project.partEpisodes[String(n)]?.panels.length ?? 0) > 0 || (project.episode?.panels.some((q) => q.part === n) ?? false)
+
+  return (
+    <details className="mt-4 rounded-lg border border-slate-200 p-3 text-sm" open={total > 0}>
+      <summary className="cursor-pointer font-medium">
+        Story bible <span className="font-normal text-slate-500">· {total} facts</span>
+      </summary>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="max-w-3xl text-xs text-slate-500">
+          After each part is written, the facts it sets up (names, ranks, powers, items, injuries, who knows what) are noted
+          here, for about $0.002. The writer of every later part gets them, so part 9 doesn't contradict part 2. Parts only see facts
+          from earlier parts. Edit freely, one fact per line.
+        </p>
+        <SaveBadge state={saveState} />
+      </div>
+      <div className="mt-2 space-y-2">
+        {parts.map((p, i) => {
+          const n = i + 1
+          const key = String(n)
+          return (
+            <div key={n} className="grid gap-2 md:grid-cols-[180px_1fr]">
+              <div>
+                <p className="font-medium">
+                  Part {n}: {p.title}
+                </p>
+                {written(n) && (
+                  <button
+                    className="text-xs text-indigo-700 hover:underline disabled:opacity-50"
+                    disabled={busy !== null}
+                    onClick={async () => {
+                      setBusy(n)
+                      await run(() => projects.collectBible(id, n))
+                      setBusy(null)
+                    }}
+                  >
+                    {busy === n ? 'Reading the part...' : text[key]?.trim() ? 'Collect again from the story' : 'Collect from the story'}
+                  </button>
+                )}
+              </div>
+              <textarea
+                className={`${inputClass} h-20 text-xs`}
+                placeholder={written(n) ? 'No facts yet.' : 'Filled in when this part is written.'}
+                value={text[key] ?? ''}
+                onChange={(e) => setText({ ...text, [key]: e.target.value })}
+              />
+            </div>
+          )
+        })}
+      </div>
+    </details>
   )
 }

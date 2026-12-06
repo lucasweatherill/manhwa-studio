@@ -749,7 +749,7 @@ public sealed class StudioService(
                 continue; // already recorded for this story in this voice
             }
             var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, panels[i].Narration, voiceSettings.Voice));
-            var file = $"{Prefix(part)}-voice-{i + 1:000}.mp3";
+            var file = $"{Prefix(part)}-voice-{i + 1:000}-{Stamp()}.mp3";
             await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes);
             var n = i + 1;
             await Update(id, part, e =>
@@ -768,24 +768,8 @@ public sealed class StudioService(
             var style = p.Style;
 
             // 1. Story
-            var system =
-                "You are a manhwa story planner and narrator for a YouTube recap channel. Reply with one JSON object only, no markdown: " +
-                "{\"title\": string, \"panels\": [{\"shot\": \"wide\"|\"medium\"|\"close-up\", \"characters\": [string], " +
-                "\"outfits\": {character name: outfit name}, \"beat\": number or null, " +
-                "\"image_prompt\": string, \"narration\": string}]}. " +
-                $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. " +
-                "characters: names of the defined characters visible in the panel (max 4, can be empty). " +
-                "outfits: for each character in the panel, the name of one of their listed outfits that fits the scene; " +
-                "keep outfits consistent within a scene and change them only when the story moves to a new time or place. " +
-                "image_prompt: what is visible in the panel (setting, action, expressions, camera), in English, no dialogue, no text. " +
-                $"narration: {Math.Max(8, p.WordsPerPanel - 3)} to {p.WordsPerPanel + 3} words of narration in this style: {Prompts.Narration(p.NarrationStyle)} " +
-                "in present tense, written to be read aloud. " + Prompts.NoFutureKnowledge + Prompts.Rules(p.Content);
-            var cast = p.Characters.Count == 0
-                ? "No predefined characters."
-                : string.Join("\n", p.Characters.Select(c =>
-                    $"- {c.Describe(null)} (role: {c.Role}). Outfits: " +
-                    string.Join("; ", c.AllOutfits.Select(o => $"\"{o.Name}\" = {o.Description}"))));
-            var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nPremise: {p.Premise}\nMain characters:\n{cast}";
+            var system = StorySystem(p, panelCount);
+            var user = StoryUser(p);
             List<EpisodePanel> panels;
             decimal storyCost;
             string? title;
@@ -868,7 +852,7 @@ public sealed class StudioService(
                         Interlocked.Increment(ref drawn); // drawn in an earlier run of this story
                         return;
                     }
-                    var file = $"{Prefix(part)}-panel-{i + 1:000}.png";
+                    var file = $"{Prefix(part)}-panel-{i + 1:000}-{Stamp()}.png";
                     var cost = await DrawPanelAsync(id, p, style, panel, file, refCache);
                     var done = Interlocked.Increment(ref drawn);
                     await Update(id, part, e =>
@@ -1268,6 +1252,154 @@ public sealed class StudioService(
         }, ct);
     }
 
+    // ---------- Story bible ----------
+
+    /// <summary>
+    /// Reads one written part and records the facts it establishes (replacing that part's earlier facts), using the
+    /// story model. Returns the cost. Never throws: a missed bible update must not fail an episode.
+    /// </summary>
+    private async Task<decimal> CollectFactsAsync(string id, int part, List<EpisodePanel> partPanels)
+    {
+        if (partPanels.Count == 0)
+        {
+            return 0;
+        }
+        try
+        {
+            var p = await Load(id, default);
+            var known = BibleBefore(p, part);
+            var system =
+                "You keep the story bible for a serialised manhwa. Read the part below and list the lasting facts it establishes " +
+                "or changes that later parts must stay consistent with: names and titles, ranks and levels, powers and their " +
+                "limits, items owned or lost, injuries, relationships and loyalties, who knows which secret, where characters " +
+                "are, deaths, promises and debts. Only facts shown in this text; no guesses about the future. Skip anything " +
+                "already in the bible unless it changed. Reply with one JSON object only, no markdown: {\"facts\": [string]}, " +
+                "at most 15 facts, each one short sentence naming who or what it is about.";
+            var user = $"{known}PART {part} AS WRITTEN\n" + string.Join("\n", partPanels.Select((q, i) => $"{i + 1}. {q.Narration}"));
+            var (json, cost) = await ChatJsonAsync(system, user, default, maxTokens: 1500);
+            var facts = (json["facts"] as JsonArray ?? []).Select(Str).OfType<string>().Select(f => f.Trim()).Where(f => f.Length > 0).Take(15).ToList();
+            await store.UpdateAsync(id, x =>
+            {
+                x.Bible[part] = facts;
+                x.SpentUsd += cost;
+            });
+            return 0; // already added to the project's spend above
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>Collects the facts again from the part's made episode (or the full episode's panels for that part).</summary>
+    public async Task<Project> CollectBibleAsync(string id, int part, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var panels = (p.PartEpisodes.TryGetValue(part, out var e) && e.Panels.Count > 0 ? e.Panels : p.Episode?.Panels ?? [])
+            .Where(q => q.Part == part).ToList();
+        if (panels.Count == 0)
+        {
+            throw new InvalidOperationException($"Part {part} hasn't been written yet.");
+        }
+        await CollectFactsAsync(id, part, panels);
+        return await Load(id, ct);
+    }
+
+    // ---------- Filling a missed beat ----------
+
+    /// <summary>
+    /// Writes, draws and voices a few panels for one beat the writer skipped, and slots them in where the beat belongs.
+    /// <paramref name="slot"/> is the episode (0 = test/full, otherwise the part episode); <paramref name="arcPart"/> and
+    /// <paramref name="beat"/> are 1-based.
+    /// </summary>
+    public async Task<Project> FillBeatAsync(string id, int slot, int arcPart, int beat, CancellationToken ct = default)
+    {
+        if (IsRunning(id))
+        {
+            throw new InvalidOperationException("Wait for the episode that's being made to finish first.");
+        }
+        var p = await Load(id, ct);
+        var e = GetEpisode(p, slot) ?? throw new InvalidOperationException("Make the episode first.");
+        var arc = p.Arc ?? throw new InvalidOperationException("This episode has no plan to check against.");
+        if (arcPart < 1 || arcPart > arc.Parts.Count)
+        {
+            throw new ArgumentException("No such part.");
+        }
+        var x = arc.Parts[arcPart - 1];
+        var beats = BeatsOf(x);
+        if (beat < 1 || beat > beats.Count)
+        {
+            throw new ArgumentException("No such beat.");
+        }
+        if (!e.AudioOnly && p.Style is null)
+        {
+            throw new InvalidOperationException("Choose an art style first.");
+        }
+
+        static int BeatNo(EpisodePanel q) => q.Beat is { } b && int.TryParse(b.Split('.')[0], out var n) ? n : 0;
+        var inPart = e.Panels.Select((q, i) => (q, i)).Where(t => t.q.Part == arcPart).ToList();
+        var before = inPart.Where(t => BeatNo(t.q) is > 0 and var n && n < beat).Select(t => t.i).DefaultIfEmpty(-1).Max();
+        var at = before >= 0 ? before + 1 : inPart.Count > 0 ? inPart[0].i : e.Panels.Count;
+        var count = Math.Clamp((int)Math.Round(x.Panels / (double)Math.Max(1, beats.Count)), 2, 4);
+
+        var prev = e.Panels.Take(at).TakeLast(6).Select(q => q.Narration).ToList();
+        var next = e.Panels.Skip(at).Take(2).Select(q => q.Narration).ToList();
+        var task =
+            $"NOW WRITE: exactly {count} new panels for part {arcPart} \"{x.Title}\" ({x.Pace} pace: {PaceGuide(x.Pace)}) that dramatise " +
+            $"this beat, which is missing from the story: Beat {beat}: {beats[beat - 1]}\n" +
+            "They are inserted between the panels below, so pick up exactly where the BEFORE panels stop and lead naturally into " +
+            "the AFTER panels. Do not repeat what BEFORE already shows and do not show what AFTER shows.\n" +
+            $"BEFORE: {(prev.Count == 0 ? "(this is the start of the part)" : string.Join(" ", prev))}\n" +
+            $"AFTER: {(next.Count == 0 ? "(this is the end of the episode)" : string.Join(" ", next))}\n" +
+            $"Set \"beat\" to {beat} for every panel.";
+        var system = StorySystem(p, count).Replace(
+            $"Write exactly {count} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. ",
+            $"Write exactly {count} panels. ");
+        var user = $"{StoryUser(p)}\n\nSTORY PLAN SO FAR\n{PlanUpTo(p, arc, arcPart - 1)}\n\n{BibleBefore(p, arcPart)}{task}";
+        var (json, cost) = await ChatJsonAsync(system, user, ct, maxTokens: 4000 + count * 250);
+        var added = ParsePanels(json).Take(count).ToList();
+        if (added.Count == 0)
+        {
+            throw new InvalidOperationException("The story model returned no panels. Try again.");
+        }
+        foreach (var q in added)
+        {
+            q.Part = arcPart;
+            q.Beat = $"{beat}. {beats[beat - 1]}";
+        }
+
+        // Pictures (unless voice only) and narration, with new file names so nothing already made is overwritten.
+        if (!e.AudioOnly)
+        {
+            var refCache = new ConcurrentDictionary<string, string>();
+            for (var k = 0; k < added.Count; k++)
+            {
+                var file = $"{Prefix(slot)}-panel-fill-{Stamp()}-{k + 1}.png";
+                cost += await DrawPanelAsync(id, p, p.Style!, added[k], file, refCache);
+                added[k].ImageFile = file;
+            }
+        }
+        var voiceSettings = settings.Load();
+        for (var k = 0; k < added.Count; k++)
+        {
+            var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, added[k].Narration, voiceSettings.Voice));
+            var file = $"{Prefix(slot)}-voice-fill-{Stamp()}-{k + 1}.mp3";
+            await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes, ct);
+            added[k].AudioFile = file;
+            cost += speech.CostUsd ?? 0;
+        }
+
+        return await store.UpdateAsync(id, y =>
+        {
+            var ep = GetEpisode(y, slot)!;
+            ep.Panels.InsertRange(Math.Min(at, ep.Panels.Count), added);
+            ep.PanelCount = ep.Panels.Count;
+            ep.Edited = true;
+            ep.CostUsd += cost;
+            y.SpentUsd += cost;
+        }, ct);
+    }
+
     // ---------- Helpers ----------
 
     private Task Update(string id, int part, Action<Episode> change, decimal cost) =>
@@ -1322,6 +1454,52 @@ public sealed class StudioService(
                 .ToDictionary(kv => kv.Key, kv => kv.Value!, StringComparer.OrdinalIgnoreCase),
         }).Where(x => x.Narration.Length > 0).ToList();
 
+    private static string StorySystem(Project p, int panelCount) =>
+        "You are a manhwa story planner and narrator for a YouTube recap channel. Reply with one JSON object only, no markdown: " +
+        "{\"title\": string, \"panels\": [{\"shot\": \"wide\"|\"medium\"|\"close-up\", \"characters\": [string], " +
+        "\"outfits\": {character name: outfit name}, \"beat\": number or null, " +
+        "\"image_prompt\": string, \"narration\": string}]}. " +
+        $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. " +
+        "characters: names of the defined characters visible in the panel (max 4, can be empty). " +
+        "outfits: for each character in the panel, the name of one of their listed outfits that fits the scene; " +
+        "keep outfits consistent within a scene and change them only when the story moves to a new time or place. " +
+        "image_prompt: what is visible in the panel (setting, action, expressions, camera), in English, no dialogue, no text. " +
+        $"narration: {Math.Max(8, p.WordsPerPanel - 3)} to {p.WordsPerPanel + 3} words of narration in this style: {Prompts.Narration(p.NarrationStyle)} " +
+        "in present tense, written to be read aloud. " + Prompts.NoFutureKnowledge + Prompts.Rules(p.Content);
+
+    private static string StoryUser(Project p)
+    {
+        var cast = p.Characters.Count == 0
+            ? "No predefined characters."
+            : string.Join("\n", p.Characters.Select(c =>
+                $"- {c.Describe(null)} (role: {c.Role}). Outfits: " +
+                string.Join("; ", c.AllOutfits.Select(o => $"\"{o.Name}\" = {o.Description}"))));
+        return $"Title: {p.Title}\nGenre and themes: {p.Genre}\nPremise: {p.Premise}\nMain characters:\n{cast}";
+    }
+
+    /// <summary>The plan up to and including one part (0-based); later parts, the ending and later looks are withheld.</summary>
+    private static string PlanUpTo(Project p, StoryArc arc, int part) =>
+        string.Join("\n", arc.Parts.Take(part + 1).Select((x, i) =>
+            $"Part {i + 1}: {x.Title} ({x.Panels} panels, {x.Pace} pace). {(x.Summary.Length > 0 ? x.Summary : x.Outline)}" +
+            (i < part ? $" (already written; ended on: {x.EndsOn})" : ""))) +
+        (part < arc.Parts.Count - 1 ? "\n(Later parts exist but are deliberately not shown. Do not anticipate them.)" : "") +
+        string.Concat(p.Characters.SelectMany(c => c.Stages.Where(st => st.FromPart <= part + 1).Select(st =>
+            $"\nFrom part {st.FromPart}, {c.Name} looks different ({st.Label}): {st.Changes}")));
+
+    private static List<string> BeatsOf(ArcPart part) =>
+        part.Beats.Split('\n').Select(b => b.Trim().TrimStart('-', '*', ' ')).Where(b => b.Length > 0).ToList();
+
+    /// <summary>Facts from parts before this one (1-based), for the writer. Empty when there are none.</summary>
+    private static string BibleBefore(Project p, int part)
+    {
+        var facts = p.Bible.Where(kv => kv.Key < part).OrderBy(kv => kv.Key)
+            .SelectMany(kv => kv.Value.Select(f => $"- (part {kv.Key}) {f}")).ToList();
+        return facts.Count == 0
+            ? ""
+            : "STORY BIBLE (facts already established; stay consistent with every one of them, and if a fact changes, show " +
+              "why on the page)\n" + string.Join("\n", facts) + "\n\n";
+    }
+
     /// <summary>
     /// Writes the panels part by part from the planned arc, in chunks the story model handles well,
     /// passing the plan and the story so far so the whole thing stays on course.
@@ -1331,18 +1509,7 @@ public sealed class StudioService(
         string id, int onlyPart, Project p, StoryArc arc, string baseSystem, string baseUser, int panelCount)
     {
         const int chunk = 20;
-        // The writer sees the plan only up to the part being written: later parts, the ending and later character
-        // changes are withheld, so nothing from the future leaks into the text or the image prompts.
-        string PlanUpTo(int part) =>
-            string.Join("\n", arc.Parts.Take(part + 1).Select((x, i) =>
-                $"Part {i + 1}: {x.Title} ({x.Panels} panels, {x.Pace} pace). {(x.Summary.Length > 0 ? x.Summary : x.Outline)}" +
-                (i < part ? $" (already written; ended on: {x.EndsOn})" : ""))) +
-            (part < arc.Parts.Count - 1 ? "\n(Later parts exist but are deliberately not shown. Do not anticipate them.)" : "") +
-            string.Concat(p.Characters.SelectMany(c => c.Stages.Where(st => st.FromPart <= part + 1).Select(st =>
-                $"\nFrom part {st.FromPart}, {c.Name} looks different ({st.Label}): {st.Changes}")));
-        static List<string> BeatsOf(ArcPart part) =>
-            part.Beats.Split('\n').Select(b => b.Trim().TrimStart('-', '*', ' ')).Where(b => b.Length > 0).ToList();
-
+        // The writer sees the plan only up to the part being written (PlanUpTo), so nothing from the future leaks in.
         // Each job covers a slice of one part's beats, so every beat is written, in order, with room to breathe.
         var jobs = new List<(int Part, int Count, bool Last, List<string> Beats, int FirstBeat)>();
         if (onlyPart == 0 && panelCount < arc.Parts.Sum(x => x.Panels))
@@ -1400,7 +1567,7 @@ public sealed class StudioService(
             var system = baseSystem.Replace(
                 $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. ",
                 $"Write exactly {count} panels. Follow the story plan; do not skip ahead or repeat earlier panels. ");
-            var user = $"{baseUser}\n\nSTORY PLAN SO FAR\n{PlanUpTo(part)}\n\n{sofar}\n\n{task}";
+            var user = $"{baseUser}\n\nSTORY PLAN SO FAR\n{PlanUpTo(p, arc, part)}\n\n{BibleBefore(await Load(id, default), part + 1)}{sofar}\n\n{task}";
             await Update(id, onlyPart, e => e.Progress = $"Writing the story: part {part + 1} of {arc.Parts.Count} ({panels.Count} panels so far)", 0);
             var (json, c) = await ChatJsonAsync(system, user, default, maxTokens: 4000 + count * 250);
             var written = ParsePanels(json).Take(count).ToList();
@@ -1419,6 +1586,12 @@ public sealed class StudioService(
             }
             panels.AddRange(written);
             cost += c;
+            // At the end of each part (not in a test run), note the facts it established for the parts after it.
+            if (last)
+            {
+                await Update(id, onlyPart, e => e.Progress = $"Updating the story bible after part {part + 1}", 0);
+                cost += await CollectFactsAsync(id, part + 1, panels.Where(q => q.Part == part + 1).ToList());
+            }
         }
         return (panels, cost);
     }

@@ -67,7 +67,7 @@ export default function EpisodeView({
           </div>
         )}
 
-        {!ep.isRunning && arc && <BeatCheck ep={ep} arc={arc} />}
+        {!ep.isRunning && arc && <BeatCheck id={id} ep={ep} arc={arc} run={run} />}
 
         {ep.audioFile && (
           <div className="mb-6 rounded-xl border border-slate-200 bg-white p-4">
@@ -112,7 +112,25 @@ function progressWidth(status: string) {
 }
 
 /** Shows which of the plan's beats the writer put on the page, using the beat number each panel was tagged with. */
-function BeatCheck({ ep, arc }: { ep: Episode; arc: StoryArc }) {
+function BeatCheck({
+  id,
+  ep,
+  arc,
+  run,
+}: {
+  id: string
+  ep: Episode
+  arc: StoryArc
+  run?: (action: () => Promise<Project>) => Promise<boolean>
+}) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const slot = ep.mode === 'part' ? ep.part : 0
+  const fillCost = (n: number) => {
+    const part = arc.parts[n - 1]
+    const beats = Math.max(1, part.beats.split('\n').filter((b) => b.trim()).length)
+    const count = Math.min(4, Math.max(2, Math.round(part.panels / beats)))
+    return 0.005 + count * (ep.audioOnly ? 0.0003 : PER_PANEL)
+  }
   const partsInEpisode = [...new Set(ep.panels.map((p) => p.part).filter((n): n is number => !!n))].sort((a, b) => a - b)
   const rows = partsInEpisode
     .map((n) => {
@@ -150,6 +168,20 @@ function BeatCheck({ ep, arc }: { ep: Episode; arc: StoryArc }) {
                   <span className="text-xs text-slate-500">
                     {b.panels.length ? `(panel${b.panels.length > 1 ? 's' : ''} ${b.panels.join(', ')})` : '(not shown)'}
                   </span>
+                  {!b.panels.length && run && !(ep.mode === 'test' && r.n > 1) && (
+                    <button
+                      className="ml-2 rounded border border-amber-300 bg-white px-2 py-0.5 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                      disabled={busy !== null}
+                      title="Writes, draws and voices a few panels for this beat and slots them in where it belongs"
+                      onClick={async () => {
+                        setBusy(`${r.n}-${k}`)
+                        await run(() => projects.fillBeat(id, slot, r.n, k + 1))
+                        setBusy(null)
+                      }}
+                    >
+                      {busy === `${r.n}-${k}` ? 'Writing and drawing...' : `Fill this beat (~${approx(fillCost(r.n))})`}
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
