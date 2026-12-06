@@ -37,7 +37,9 @@ export default function ProjectPage({ id, step }: { id: string; step: string }) 
 
   // Poll while an episode is being made.
   const running =
-    (project?.episode?.isRunning ?? false) || Object.values(project?.partEpisodes ?? {}).some((e) => e.isRunning) ||
+    (project?.episode?.isRunning ?? false) || Object.values(project?.partEpisodes ?? {}).some((e) => e.isRunning || e.checkStatus === 'checking' || e.checkStatus === 'redrawing') ||
+    project?.episode?.checkStatus === 'checking' ||
+    project?.episode?.checkStatus === 'redrawing' ||
     (project?.final?.isRunning ?? false) ||
     project?.queue?.status === 'running'
   useEffect(() => {

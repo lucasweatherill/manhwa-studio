@@ -43,15 +43,31 @@ public sealed class OpenRouterClient : IDisposable
 
     public void Dispose() => _http.Dispose();
 
-    public async Task<ChatResult> ChatAsync(
-        string model, string system, string user, JsonObject? extra = null, CancellationToken ct = default)
+    public Task<ChatResult> ChatAsync(
+        string model, string system, string user, JsonObject? extra = null, CancellationToken ct = default) =>
+        ChatCoreAsync(model, system, JsonValue.Create(user), extra, ct);
+
+    /// <summary>A chat turn with images (data URLs or https URLs) after the text, for vision models.</summary>
+    public Task<ChatResult> ChatWithImagesAsync(
+        string model, string system, string user, IEnumerable<string> images, JsonObject? extra = null, CancellationToken ct = default)
+    {
+        var parts = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = user } };
+        foreach (var url in images)
+        {
+            parts.Add(new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = url } });
+        }
+        return ChatCoreAsync(model, system, parts, extra, ct);
+    }
+
+    private async Task<ChatResult> ChatCoreAsync(
+        string model, string system, JsonNode userContent, JsonObject? extra, CancellationToken ct)
     {
         var body = new JsonObject
         {
             ["model"] = model,
             ["messages"] = new JsonArray(
                 new JsonObject { ["role"] = "system", ["content"] = system },
-                new JsonObject { ["role"] = "user", ["content"] = user }),
+                new JsonObject { ["role"] = "user", ["content"] = userContent }),
             ["usage"] = new JsonObject { ["include"] = true },
         };
         if (extra is not null)

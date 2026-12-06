@@ -9,7 +9,8 @@ public sealed record StudioModels(
     string StoryModel = "z-ai/glm-5.3",
     string StoryReasoningEffort = "low",
     string PlanModel = "anthropic/claude-opus-5.5",
-    string ImageModel = "black-forest-labs/flux-3-1-image");
+    string ImageModel = "black-forest-labs/flux-3-1-image",
+    string VisionModel = "google/gemini-3.1-flash-lite");
 
 /// <summary>All generation steps: style samples, cast, portraits, and the episode pipeline.</summary>
 public sealed class StudioService(
@@ -1380,6 +1381,218 @@ public sealed class StudioService(
         }, ct);
     }
 
+    // ---------- Character check ----------
+
+    /// <summary>Characters in a panel who have a reference picture for this part of the story.</summary>
+    private static List<(Character C, string Ref)> ReferencesFor(Project p, EpisodePanel panel) =>
+        p.Characters
+            .Where(c => panel.Characters.Any(n => n.Contains(c.Name, StringComparison.OrdinalIgnoreCase) ||
+                                                  c.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
+            .Select(c => (C: c, Ref: c.StageAt(panel.Part)?.PortraitFile ?? c.PortraitFile))
+            .Where(x => x.Ref is not null)
+            .Take(3)
+            .Select(x => (x.C, x.Ref!))
+            .ToList();
+
+    /// <summary>
+    /// Asks a cheap vision model whether each character in the panel matches their reference portrait, and whether the
+    /// drawing has obvious errors. Returns the verdict and the cost.
+    /// </summary>
+    private async Task<(PanelCheck Check, decimal Cost)> CheckOnePanelAsync(string id, Project p, EpisodePanel panel, ConcurrentDictionary<string, string> refCache)
+    {
+        async Task<string> Ref(string name) => refCache.TryGetValue(name, out var url) ? url : refCache[name] = await DataUrl(id, name, default);
+        var refs = ReferencesFor(p, panel);
+        var images = new List<string> { await Ref(panel.ImageFile!) };
+        foreach (var (_, r) in refs)
+        {
+            images.Add(await Ref(r));
+        }
+        var who = string.Join("\n", refs.Select((x, k) =>
+            $"Image {k + 2}: reference portrait of {x.C.Name}: {x.C.Describe(null)}" +
+            (x.C.StageAt(panel.Part) is { } st ? $", now changed: {st.Changes}" : "")));
+        var system =
+            "You check manhwa panels for character consistency. Image 1 is a story panel. The other images are reference " +
+            "portraits. For each referenced character, decide whether they appear in the panel and, if so, whether they are " +
+            "clearly the same person as their reference: face shape, hair colour and style, eye colour, skin tone, build, age " +
+            "and distinctive features. Ignore pose, camera angle, expression, lighting, art detail, and clothing (outfits " +
+            "change). Also flag obvious drawing errors: extra or missing limbs or fingers, a broken or melted face, a second " +
+            "copy of the same character, or text or watermarks in the image. Be strict about identity, lenient about style. " +
+            "Reply with one JSON object only, no markdown: {\"characters\": [{\"name\": string, \"visible\": boolean, " +
+            "\"matches\": boolean, \"problem\": string}], \"drawing_ok\": boolean, \"drawing_problem\": string, " +
+            "\"score\": number}. problem: empty if fine, otherwise a short instruction-style fix, e.g. \"hair should be black " +
+            "and short, not brown\". score: 1 to 10 for overall consistency.";
+        var user = $"Panel description: {panel.ImagePrompt}\nCharacters meant to be in it: {string.Join(", ", panel.Characters)}\n{who}";
+        var result = await WithRetry(() => client.ChatWithImagesAsync(models.VisionModel, system, user, images,
+            new JsonObject { ["max_tokens"] = 800 }));
+        var text = result.Content;
+        var start = text.IndexOf('{');
+        var end = text.LastIndexOf('}');
+        var json = start >= 0 && end > start ? JsonNode.Parse(text[start..(end + 1)]) : null;
+        var problems = new List<string>();
+        foreach (var n in json?["characters"] as JsonArray ?? [])
+        {
+            var name = Str(n?["name"]) ?? "A character";
+            var visible = Bool(n?["visible"]) ?? true;
+            var matches = Bool(n?["matches"]) ?? true;
+            if (visible && !matches)
+            {
+                var problem = Str(n?["problem"]) is { Length: > 0 } pr ? pr : "doesn't match the reference";
+                problems.Add($"{name}: {problem}");
+            }
+        }
+        if (Bool(json?["drawing_ok"]) == false)
+        {
+            problems.Add(Str(json?["drawing_problem"]) is { Length: > 0 } dp ? dp : "drawing error");
+        }
+        var check = new PanelCheck
+        {
+            Verdict = problems.Count > 0 ? "flagged" : "ok",
+            Problem = string.Join("; ", problems),
+            Score = Int(json?["score"]) ?? 0,
+            ImageFile = panel.ImageFile,
+        };
+        return (check, result.CostUsd);
+    }
+
+    private Task SetCheck(string id, int slot, Action<Episode> change, decimal cost = 0) => Update(id, slot, change, cost);
+
+    /// <summary>Checks every drawn panel with characters (skipping ones already checked for the same picture).</summary>
+    public async Task<Project> StartCheckAsync(string id, int slot, bool recheckAll, CancellationToken ct = default)
+    {
+        if (IsRunning(id) || QueueRunning(id))
+        {
+            throw new InvalidOperationException("Wait for what's being made to finish first.");
+        }
+        var p = await Load(id, ct);
+        var e = GetEpisode(p, slot) ?? throw new InvalidOperationException("Make the episode first.");
+        if (e.AudioOnly)
+        {
+            throw new InvalidOperationException("A voice-only episode has no pictures to check.");
+        }
+        var updated = await store.UpdateAsync(id, x =>
+        {
+            var ep = GetEpisode(x, slot)!;
+            ep.CheckStatus = "checking";
+            ep.CheckProgress = "Starting";
+        }, ct);
+        _episodes[id] = Task.Run(() => RunCheckAsync(id, slot, recheckAll, redraw: false));
+        return updated;
+    }
+
+    /// <summary>Redraws every flagged panel with the problem as a fix instruction, then checks it again.</summary>
+    public async Task<Project> StartRedrawFlaggedAsync(string id, int slot, CancellationToken ct = default)
+    {
+        if (IsRunning(id) || QueueRunning(id))
+        {
+            throw new InvalidOperationException("Wait for what's being made to finish first.");
+        }
+        var p = await Load(id, ct);
+        var e = GetEpisode(p, slot) ?? throw new InvalidOperationException("Make the episode first.");
+        if (!e.Panels.Any(q => q.Check is { Verdict: "flagged" } c && c.ImageFile == q.ImageFile))
+        {
+            throw new InvalidOperationException("No flagged panels to redraw.");
+        }
+        var updated = await store.UpdateAsync(id, x =>
+        {
+            var ep = GetEpisode(x, slot)!;
+            ep.CheckStatus = "redrawing";
+            ep.CheckProgress = "Starting";
+        }, ct);
+        _episodes[id] = Task.Run(() => RunCheckAsync(id, slot, recheckAll: false, redraw: true));
+        return updated;
+    }
+
+    /// <summary>The creator looked at a flagged panel and is happy with it.</summary>
+    public Task<Project> AcceptPanelAsync(string id, int slot, int index, CancellationToken ct = default) =>
+        store.UpdateAsync(id, x =>
+        {
+            if (GetEpisode(x, slot) is { } e && index >= 0 && index < e.Panels.Count && e.Panels[index].Check is { } c)
+            {
+                c.Verdict = "accepted";
+            }
+        }, ct);
+
+    private async Task RunCheckAsync(string id, int slot, bool recheckAll, bool redraw)
+    {
+        try
+        {
+            var p = await Load(id, default);
+            var e = GetEpisode(p, slot)!;
+            var refCache = new ConcurrentDictionary<string, string>();
+            var targets = e.Panels.Select((q, i) => (q, i))
+                .Where(t => t.q.ImageFile is not null && ReferencesFor(p, t.q).Count > 0)
+                .Where(t => redraw
+                    ? t.q.Check is { Verdict: "flagged" } c && c.ImageFile == t.q.ImageFile
+                    : recheckAll || t.q.Check?.ImageFile != t.q.ImageFile)
+                .ToList();
+            var done = 0;
+            var failures = 0;
+            string? lastError = null;
+            using var gate = new SemaphoreSlim(redraw ? 2 : 4);
+            await Task.WhenAll(targets.Select(async t =>
+            {
+                await gate.WaitAsync();
+                try
+                {
+                    var panel = t.q;
+                    decimal cost = 0;
+                    if (redraw && p.Style is { } style)
+                    {
+                        var fix = panel.Check!.Problem;
+                        var fixedPanel = new EpisodePanel
+                        {
+                            Shot = panel.Shot, Characters = panel.Characters, Part = panel.Part, Outfits = panel.Outfits,
+                            ImagePrompt = $"{panel.ImagePrompt}. Important corrections: {fix}",
+                        };
+                        var file = $"{Prefix(slot)}-panel-{t.i + 1:000}-{Stamp()}.png";
+                        cost += await DrawPanelAsync(id, p, style, fixedPanel, file, refCache);
+                        panel.ImageFile = file;
+                    }
+                    var (check, c) = await CheckOnePanelAsync(id, p, panel, refCache);
+                    cost += c;
+                    var n = Interlocked.Increment(ref done);
+                    await SetCheck(id, slot, ep =>
+                    {
+                        if (t.i < ep.Panels.Count)
+                        {
+                            ep.Panels[t.i].Check = check;
+                            if (redraw)
+                            {
+                                ep.Panels[t.i].ImageFile = panel.ImageFile;
+                                ep.Edited = true;
+                            }
+                        }
+                        ep.CheckProgress = redraw ? $"Redrawing flagged panels {n}/{targets.Count}" : $"Checking panels {n}/{targets.Count}";
+                    }, cost);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // One bad reply shouldn't stop the rest; report it at the end.
+                    Interlocked.Increment(ref done);
+                    Interlocked.Increment(ref failures);
+                    lastError = ex.Message;
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }));
+            await SetCheck(id, slot, ep =>
+            {
+                var flagged = ep.Panels.Count(q => q.Check is { Verdict: "flagged" } c && c.ImageFile == q.ImageFile);
+                ep.CheckStatus = "done";
+                ep.CheckProgress = targets.Count == 0
+                    ? "Nothing new to check."
+                    : (flagged == 0 ? "Every checked panel looks right." : $"{flagged} panel{(flagged == 1 ? "" : "s")} flagged.") +
+                      (failures > 0 ? $" {failures} couldn't be checked: {lastError}" : "");
+            });
+        }
+        catch (Exception ex)
+        {
+            await SetCheck(id, slot, ep => { ep.CheckStatus = "failed"; ep.CheckProgress = ex.Message; });
+        }
+    }
+
     // ---------- Captions ----------
 
     private static void CopySeconds(List<EpisodePanel> from, Episode to)
@@ -2062,6 +2275,12 @@ public sealed class StudioService(
     private static string Stamp() => DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
 
     private static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    /// <summary>A boolean, also accepting "true"/"false" strings, which some models send.</summary>
+    private static bool? Bool(JsonNode? n) =>
+        n is JsonValue v
+            ? v.TryGetValue<bool>(out var b) ? b : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var p) ? p : null
+            : null;
 
     private static int? Int(JsonNode? n)
     {

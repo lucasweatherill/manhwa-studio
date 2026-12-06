@@ -233,6 +233,10 @@ public sealed class Episode
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? FinishedAt { get; set; }
 
+    /// <summary>Character check: "", checking, redrawing, done, failed.</summary>
+    public string CheckStatus { get; set; } = "";
+    public string CheckProgress { get; set; } = "";
+
     /// <summary>The video was built with captions burned in.</summary>
     public bool CaptionsBurned { get; set; }
 
@@ -259,6 +263,9 @@ public sealed class EpisodePanel
 
     /// <summary>The arc beat this panel shows, e.g. "2. He fails the exam", when written from a plan.</summary>
     public string? Beat { get; set; }
+
+    /// <summary>The character check's verdict on this panel; null until checked.</summary>
+    public PanelCheck? Check { get; set; }
 
     /// <summary>How long the panel is on screen (narration plus a short pause), set when the video or MP3 is built.</summary>
     public double? Seconds { get; set; }
@@ -353,4 +360,15 @@ public sealed class ArcMoment
     /// <summary>hook, reveal, twist, fight, romance, loss, power-up, climax, other.</summary>
     public string Kind { get; set; } = "reveal";
     public string Label { get; set; } = "";
+}
+
+public sealed class PanelCheck
+{
+    /// <summary>ok, flagged, or accepted (flagged, but the creator said it's fine).</summary>
+    public string Verdict { get; set; } = "ok";
+    public string Problem { get; set; } = "";
+    public int Score { get; set; }
+
+    /// <summary>The image file this verdict is about, so a redrawn panel counts as unchecked.</summary>
+    public string? ImageFile { get; set; }
 }

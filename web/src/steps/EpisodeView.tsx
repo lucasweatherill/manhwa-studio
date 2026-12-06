@@ -68,6 +68,7 @@ export default function EpisodeView({
         )}
 
         {!ep.isRunning && arc && <BeatCheck id={id} ep={ep} arc={arc} run={run} />}
+        {!ep.isRunning && !ep.audioOnly && run && <CharacterCheck id={id} ep={ep} run={run} />}
 
         {ep.audioFile && (
           <div className="mb-6 rounded-xl border border-slate-200 bg-white p-4">
@@ -263,6 +264,30 @@ function PanelCard(props: {
             Part {p.part} · Beat {p.beat}
           </p>
         )}
+        {p.check && p.check.imageFile === p.imageFile && p.check.verdict === 'flagged' && (
+          <div className="rounded-md bg-rose-50 p-2 text-xs text-rose-800">
+            <b>Off-model:</b> {p.check.problem}
+            {canFix && (
+              <span className="mt-1 flex gap-3">
+                <button
+                  className="font-medium text-indigo-700 hover:underline"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    act('redraw', () => projects.redrawPanel(id, part, i, `${p.imagePrompt}. Important corrections: ${p.check!.problem}`))
+                  }
+                >
+                  {busy === 'redraw' ? 'Redrawing...' : 'Redraw with this fix'}
+                </button>
+                <button className="font-medium text-slate-600 hover:underline" onClick={() => act('accept', () => projects.acceptPanel(id, part, i))}>
+                  Looks fine
+                </button>
+              </span>
+            )}
+          </div>
+        )}
+        {p.check && p.check.imageFile === p.imageFile && p.check.verdict !== 'flagged' && (
+          <p className="text-xs text-green-700">✓ Characters checked{p.check.verdict === 'accepted' ? ' (you accepted it)' : ''}</p>
+        )}
         {!editing && <p>{p.narration}</p>}
         {!editing && !p.audioFile && ep.status === 'done' && (
           <p className="text-xs text-amber-700">Narration changed: recorded when you rebuild, or re-record it now.</p>
@@ -344,5 +369,72 @@ function PanelCard(props: {
         )}
       </div>
     </article>
+  )
+}
+
+/** Compares each panel's characters with their reference portraits using a cheap vision model, and redraws the misses. */
+function CharacterCheck({ id, ep, run }: { id: string; ep: Episode; run: (action: () => Promise<Project>) => Promise<boolean> }) {
+  const slot = ep.mode === 'part' ? ep.part : 0
+  const current = (q: EpisodePanel) => q.check && q.check.imageFile === q.imageFile
+  const withPeople = ep.panels.filter((q) => q.imageFile && q.characters.length > 0)
+  const checked = withPeople.filter(current)
+  const flagged = ep.panels.filter((q) => current(q) && q.check!.verdict === 'flagged')
+  const unchecked = withPeople.length - checked.length
+  const working = ep.checkStatus === 'checking' || ep.checkStatus === 'redrawing'
+  if (withPeople.length === 0) return null
+  return (
+    <div className={`mb-6 rounded-xl border p-4 ${flagged.length ? 'border-rose-200 bg-rose-50/50' : 'border-slate-200 bg-white'}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-3xl">
+          <p className="text-sm font-semibold">
+            Character check
+            {checked.length > 0 && (
+              <span className="font-normal text-slate-600">
+                {' '}
+                · {checked.length} of {withPeople.length} panels checked, {flagged.length} off-model
+              </span>
+            )}
+          </p>
+          <p className="text-xs text-slate-500">
+            A vision model compares everyone in each panel with their portrait (or their look for this part) and looks for drawing
+            errors like extra fingers. It costs well under a cent a panel. Flagged panels can be redrawn with the problem as a fix.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {flagged.length > 0 && (
+            <Button
+              variant="primary"
+              disabled={working}
+              onClick={() => run(() => projects.redrawFlagged(id, slot))}
+              title="Redraws each flagged panel with the problem as a correction, then checks it again"
+            >
+              Redraw {flagged.length} flagged (~{approx(flagged.length * PER_PANEL)})
+            </Button>
+          )}
+          <Button
+            variant={flagged.length ? 'secondary' : 'primary'}
+            busy={working}
+            disabled={working || (unchecked === 0 && checked.length > 0)}
+            onClick={() => run(() => projects.checkPanels(id, slot))}
+          >
+            {unchecked === withPeople.length ? `Check ${withPeople.length} panels` : unchecked > 0 ? `Check ${unchecked} new panels` : 'All checked'}
+          </Button>
+          {checked.length > 0 && !working && (
+            <Button variant="ghost" onClick={() => run(() => projects.checkPanels(id, slot, true))}>
+              Check all again
+            </Button>
+          )}
+        </div>
+      </div>
+      {(working || ep.checkProgress) && (
+        <p className={`mt-2 text-xs ${ep.checkStatus === 'failed' ? 'text-red-700' : 'text-slate-600'}`}>{ep.checkProgress}</p>
+      )}
+      {flagged.length > 0 && !working && (
+        <p className="mt-1 text-xs text-rose-800">
+          Flagged: panel{flagged.length > 1 ? 's' : ''} {flagged.map((q) => ep.panels.indexOf(q) + 1).join(', ')}. Each one shows the
+          problem below its picture, with "Redraw with this fix" or "Looks fine". Rebuild the video afterwards.
+        </p>
+      )}
+    </div>
   )
 }

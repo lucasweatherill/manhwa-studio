@@ -87,6 +87,7 @@ export type EpisodePanel = {
   audioFile: string | null
   part: number
   beat: string | null
+  check?: PanelCheck | null
 }
 export type Episode = {
   mode: 'test' | 'full' | 'part'
@@ -107,7 +108,10 @@ export type Episode = {
   isRunning: boolean
   edited: boolean
   captionsBurned: boolean
+  checkStatus: '' | 'checking' | 'redrawing' | 'done' | 'failed'
+  checkProgress: string
 }
+export type PanelCheck = { verdict: 'ok' | 'flagged' | 'accepted'; problem: string; score: number; imageFile: string | null }
 export type ReviewNote = {
   id: string
   part: number
@@ -239,6 +243,9 @@ export const projects = {
   drawThumbnail: (id: string) => post<Project>(`${P(id)}/final/thumbnail`),
   restoreArc: (id: string, index: number) => post<Project>(`${P(id)}/arc/restore`, { index }),
   fitArc: (id: string) => post<Project>(`${P(id)}/arc/fit`),
+  checkPanels: (id: string, slot: number, all = false) => post<Project>(`${P(id)}/episode/${slot}/check`, { all }),
+  redrawFlagged: (id: string, slot: number) => post<Project>(`${P(id)}/episode/${slot}/check/redraw`),
+  acceptPanel: (id: string, slot: number, index: number) => post<Project>(`${P(id)}/episode/${slot}/panels/${index}/accept`),
   captions: (id: string, slot: number) => `${P(id)}/episode/${slot}/captions.srt`,
   finalCaptions: (id: string) => `${P(id)}/final/captions.srt`,
   setBurnCaptions: (id: string, burn: boolean) => put<Project>(`${P(id)}/captions`, { burn }),

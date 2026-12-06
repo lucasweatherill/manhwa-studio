@@ -23,7 +23,7 @@ if (!string.IsNullOrWhiteSpace(apiKey))
         sp.GetRequiredService<ProjectStore>(),
         sp.GetRequiredService<AppSettingsStore>(),
         sp.GetRequiredService<Ffmpeg>(),
-        new StudioModels()));
+        new StudioModels { VisionModel = builder.Configuration["Models:Vision"] ?? new StudioModels().VisionModel }));
 }
 builder.Services.AddSingleton(new ProjectStore(dataDir));
 builder.Services.AddSingleton(new Ffmpeg());
@@ -144,7 +144,8 @@ projects.MapGet("/{id}", async (string id, ProjectStore store, IServiceProvider 
         return Results.NotFound();
     }
     // An episode marked as running whose job is gone was interrupted by an app restart.
-    var anyRunning = p.Episode is { IsRunning: true } || p.PartEpisodes.Values.Any(e => e.IsRunning) || p.Final is { IsRunning: true };
+    var anyRunning = p.Episode is { IsRunning: true } || p.PartEpisodes.Values.Any(e => e.IsRunning || e.CheckStatus is "checking" or "redrawing") ||
+                     p.Episode is { CheckStatus: "checking" or "redrawing" } || p.Final is { IsRunning: true };
     if (anyRunning && sp.GetService<StudioService>() is { } studio && !studio.IsRunning(id))
     {
         p = await store.UpdateAsync(id, x =>
@@ -153,6 +154,11 @@ projects.MapGet("/{id}", async (string id, ProjectStore store, IServiceProvider 
             {
                 e.Status = "failed";
                 e.Error = "Interrupted because the app was restarted. Start it again.";
+            }
+            foreach (var e in x.PartEpisodes.Values.Append(x.Episode).OfType<Episode>().Where(e => e.CheckStatus is "checking" or "redrawing"))
+            {
+                e.CheckStatus = "failed";
+                e.CheckProgress = "Interrupted because the app was restarted. Start the check again; finished panels are kept.";
             }
             if (x.Final is { IsRunning: true } f)
             {
@@ -428,6 +434,15 @@ projects.MapGet("/{id}/final/captions.srt", async (string id, IServiceProvider s
 projects.MapPut("/{id}/captions", (string id, CaptionSettings req, ProjectStore store, CancellationToken ct) => Handle(async () =>
     await store.UpdateAsync(id, p => p.BurnCaptions = req.Burn, ct)));
 
+projects.MapPost("/{id}/episode/{slot:int}/check", (string id, int slot, CheckRequest req, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.StartCheckAsync(id, slot, req.All ?? false, ct)));
+
+projects.MapPost("/{id}/episode/{slot:int}/check/redraw", (string id, int slot, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.StartRedrawFlaggedAsync(id, slot, ct)));
+
+projects.MapPost("/{id}/episode/{slot:int}/panels/{index:int}/accept", (string id, int slot, int index, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.AcceptPanelAsync(id, slot, index, ct)));
+
 projects.MapPost("/{id}/final", (string id, StartFinal req, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.StartFinalAsync(id, req.AudioOnly ?? false, ct)));
 
@@ -550,6 +565,7 @@ internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);
 internal sealed record NewProject(string? Title);
 
 internal sealed record ArcNote(string? Note);
+internal sealed record CheckRequest(bool? All);
 internal sealed record CaptionSettings(bool Burn);
 internal sealed record NoteStates(Dictionary<string, string>? States);
 internal sealed record FillBeat(int Part, int Beat);
