@@ -1,0 +1,144 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+
+namespace Manhwa.Spike;
+
+/// <summary>Runs ffmpeg and ffprobe, which must be on PATH (or set FFMPEG_DIR).</summary>
+public sealed class Ffmpeg
+{
+    private const int Fps = 30;
+    private readonly string _ffmpeg;
+    private readonly string _ffprobe;
+
+    public Ffmpeg()
+    {
+        var dir = Environment.GetEnvironmentVariable("FFMPEG_DIR");
+        var ext = OperatingSystem.IsWindows() ? ".exe" : "";
+        _ffmpeg = string.IsNullOrWhiteSpace(dir) ? "ffmpeg" : Path.Combine(dir, "ffmpeg" + ext);
+        _ffprobe = string.IsNullOrWhiteSpace(dir) ? "ffprobe" : Path.Combine(dir, "ffprobe" + ext);
+    }
+
+    public async Task EnsureAvailableAsync()
+    {
+        try
+        {
+            await RunAsync(_ffmpeg, ["-hide_banner", "-version"]);
+            await RunAsync(_ffprobe, ["-hide_banner", "-version"]);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                "ffmpeg/ffprobe not found. Install ffmpeg (winget install Gyan.FFmpeg) or set FFMPEG_DIR.", ex);
+        }
+    }
+
+    public async Task<double> GetDurationSecondsAsync(string file)
+    {
+        var output = await RunAsync(_ffprobe,
+            ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file]);
+        return double.Parse(output.Trim(), CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// One still image to a 1080p clip with a slow centred zoom (Ken Burns). The image is first upscaled
+    /// with lanczos so zoompan has enough pixels to move smoothly.
+    /// </summary>
+    public async Task StillToClipAsync(string image, double seconds, string outFile, double maxZoom = 1.08)
+    {
+        var frames = Math.Max(1, (int)Math.Round(seconds * Fps));
+        var step = (maxZoom - 1.0) / frames;
+        var zoom = string.Create(CultureInfo.InvariantCulture, $"min(zoom+{step:0.000000},{maxZoom:0.00})");
+        var filter = "scale=3840:2160:force_original_aspect_ratio=increase:flags=lanczos,crop=3840:2160," +
+                     $"zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'" +
+                     $":d={frames}:s=1920x1080:fps={Fps},format=yuv420p";
+        await RunAsync(_ffmpeg,
+        [
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-i", image,
+            "-vf", filter,
+            "-frames:v", frames.ToString(CultureInfo.InvariantCulture),
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", Fps.ToString(CultureInfo.InvariantCulture),
+            outFile,
+        ]);
+    }
+
+    /// <summary>Pads or trims an audio file to an exact length as 48 kHz stereo WAV.</summary>
+    public Task PadAudioAsync(string audio, double seconds, string outWav) =>
+        RunAsync(_ffmpeg,
+        [
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-i", audio,
+            "-af", string.Create(CultureInfo.InvariantCulture, $"apad=whole_dur={seconds:0.000}"),
+            "-t", seconds.ToString("0.000", CultureInfo.InvariantCulture),
+            "-ar", "48000", "-ac", "2",
+            outWav,
+        ]);
+
+    public Task SilenceAsync(double seconds, string outWav) =>
+        RunAsync(_ffmpeg,
+        [
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+            "-t", seconds.ToString("0.000", CultureInfo.InvariantCulture),
+            outWav,
+        ]);
+
+    /// <summary>Joins files with the concat demuxer (inputs must share codec settings).</summary>
+    public async Task ConcatAsync(IReadOnlyList<string> inputs, string outFile, bool copy = true)
+    {
+        var list = Path.ChangeExtension(outFile, ".concat.txt");
+        var sb = new StringBuilder();
+        foreach (var input in inputs)
+        {
+            sb.Append("file '").Append(Path.GetFullPath(input).Replace("\\", "/").Replace("'", "'\\''")).Append("'\n");
+        }
+        await File.WriteAllTextAsync(list, sb.ToString());
+        var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list };
+        if (copy)
+        {
+            args.AddRange(["-c", "copy"]);
+        }
+        args.Add(outFile);
+        await RunAsync(_ffmpeg, args);
+    }
+
+    /// <summary>Muxes video and narration into a YouTube-ready MP4, loudness-normalised to -14 LUFS.</summary>
+    public Task MuxAsync(string video, string audio, string outFile) =>
+        RunAsync(_ffmpeg,
+        [
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-i", video, "-i", audio,
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy",
+            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+            "-movflags", "+faststart", "-shortest",
+            outFile,
+        ]);
+
+    private static async Task<string> RunAsync(string exe, IEnumerable<string> args)
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var a in args)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Could not start {exe}.");
+        var stdout = proc.StandardOutput.ReadToEndAsync();
+        var stderr = proc.StandardError.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+        if (proc.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"{Path.GetFileName(exe)} failed ({proc.ExitCode}): {await stderr}");
+        }
+        return await stdout;
+    }
+}

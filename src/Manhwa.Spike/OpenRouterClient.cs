@@ -1,0 +1,234 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Manhwa.Spike;
+
+public sealed class OpenRouterException(int status, string body)
+    : Exception($"OpenRouter returned HTTP {status}: {Truncate(body, 800)}")
+{
+    public int Status { get; } = status;
+    public string Body { get; } = body;
+
+    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max] + "...";
+}
+
+public sealed record ChatResult(string Content, int InputTokens, int OutputTokens, decimal CostUsd, TimeSpan Elapsed);
+
+public sealed record ImageResult(byte[] Bytes, string MediaType, decimal CostUsd, TimeSpan Elapsed);
+
+public sealed record SpeechResult(byte[] Bytes, string? GenerationId, decimal? CostUsd, TimeSpan Elapsed);
+
+/// <summary>
+/// Thin wrapper over the OpenRouter REST API: chat completions, the Images API and the Speech API.
+/// </summary>
+public sealed class OpenRouterClient : IDisposable
+{
+    private readonly HttpClient _http;
+
+    public OpenRouterClient(string apiKey)
+    {
+        _http = new HttpClient
+        {
+            BaseAddress = new Uri("https://openrouter.ai/api/v1/"),
+            Timeout = TimeSpan.FromMinutes(5),
+        };
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        _http.DefaultRequestHeaders.Add("X-Title", "Manhwa Studio Spike");
+    }
+
+    public void Dispose() => _http.Dispose();
+
+    public async Task<ChatResult> ChatAsync(
+        string model, string system, string user, JsonObject? extra = null, CancellationToken ct = default)
+    {
+        var body = new JsonObject
+        {
+            ["model"] = model,
+            ["messages"] = new JsonArray(
+                new JsonObject { ["role"] = "system", ["content"] = system },
+                new JsonObject { ["role"] = "user", ["content"] = user }),
+            ["usage"] = new JsonObject { ["include"] = true },
+        };
+        if (extra is not null)
+        {
+            foreach (var (key, value) in extra)
+            {
+                body[key] = value?.DeepClone();
+            }
+        }
+
+        var sw = Stopwatch.StartNew();
+        using var resp = await _http.PostAsync("chat/completions", AsJson(body), ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        sw.Stop();
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new OpenRouterException((int)resp.StatusCode, text);
+        }
+
+        var root = JsonNode.Parse(text) ?? throw new InvalidOperationException("Empty chat response.");
+        var content = Str(root["choices"]?[0]?["message"]?["content"]) ?? "";
+        var usage = root["usage"];
+        return new ChatResult(
+            content,
+            Int(usage?["prompt_tokens"]),
+            Int(usage?["completion_tokens"]),
+            Dec(usage?["cost"]),
+            sw.Elapsed);
+    }
+
+    public async Task<ImageResult> ImageAsync(
+        string model,
+        string prompt,
+        string aspectRatio,
+        string resolution,
+        string quality,
+        IReadOnlyList<string>? referenceDataUrls = null,
+        CancellationToken ct = default)
+    {
+        var body = new JsonObject
+        {
+            ["model"] = model,
+            ["prompt"] = prompt,
+            ["aspect_ratio"] = aspectRatio,
+            ["resolution"] = resolution,
+            ["quality"] = quality,
+            ["output_format"] = "png",
+            ["response_format"] = "b64_json",
+        };
+        if (referenceDataUrls is { Count: > 0 })
+        {
+            var refs = new JsonArray();
+            foreach (var url in referenceDataUrls)
+            {
+                refs.Add(new JsonObject
+                {
+                    ["type"] = "image_url",
+                    ["image_url"] = new JsonObject { ["url"] = url },
+                });
+            }
+            body["input_references"] = refs;
+        }
+
+        var sw = Stopwatch.StartNew();
+        var (status, text) = await PostAsync("images", body, ct);
+
+        // The docs list png/jpeg output but not the exact field name; drop it if the API rejects it.
+        if (status == 400 && text.Contains("output_format", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("  (API rejected output_format; retrying without it)");
+            body.Remove("output_format");
+            (status, text) = await PostAsync("images", body, ct);
+        }
+        if (status is < 200 or > 299)
+        {
+            throw new OpenRouterException(status, text);
+        }
+
+        var root = JsonNode.Parse(text) ?? throw new InvalidOperationException("Empty image response.");
+        var item = root["data"]?[0] ?? throw new InvalidOperationException("Image response had no data: " + text);
+        var mediaType = Str(item["media_type"]) ?? "image/png";
+        byte[] bytes;
+        var b64 = Str(item["b64_json"]);
+        if (!string.IsNullOrEmpty(b64))
+        {
+            bytes = Convert.FromBase64String(b64);
+        }
+        else
+        {
+            var url = Str(item["url"]) ?? throw new InvalidOperationException("Image response had no b64_json or url.");
+            using var plain = new HttpClient();
+            bytes = await plain.GetByteArrayAsync(url, ct);
+        }
+        sw.Stop();
+        return new ImageResult(bytes, mediaType, Dec(root["usage"]?["cost"]), sw.Elapsed);
+    }
+
+    public async Task<SpeechResult> SpeechAsync(string model, string input, string? voice, CancellationToken ct = default)
+    {
+        var body = new JsonObject
+        {
+            ["model"] = model,
+            ["input"] = input,
+            ["response_format"] = "mp3",
+        };
+        if (!string.IsNullOrWhiteSpace(voice))
+        {
+            body["voice"] = voice;
+        }
+
+        var sw = Stopwatch.StartNew();
+        using var resp = await _http.PostAsync("audio/speech", AsJson(body), ct);
+        var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
+        sw.Stop();
+        var contentType = resp.Content.Headers.ContentType?.MediaType ?? "";
+        if (!resp.IsSuccessStatusCode || contentType.Contains("json", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new OpenRouterException((int)resp.StatusCode, Encoding.UTF8.GetString(bytes));
+        }
+
+        string? generationId = resp.Headers.TryGetValues("X-Generation-Id", out var ids) ? ids.FirstOrDefault() : null;
+        decimal? cost = generationId is null ? null : await TryGetGenerationCostAsync(generationId, ct);
+        return new SpeechResult(bytes, generationId, cost, sw.Elapsed);
+    }
+
+    /// <summary>Raw JSON from the speech model discovery endpoint (voices, formats).</summary>
+    public async Task<string?> GetSpeechModelInfoAsync(string model, CancellationToken ct = default)
+    {
+        using var resp = await _http.GetAsync($"audio/speech/models/{model}", ct);
+        return resp.IsSuccessStatusCode ? await resp.Content.ReadAsStringAsync(ct) : null;
+    }
+
+    /// <summary>Generation stats can lag a few seconds behind the request.</summary>
+    private async Task<decimal?> TryGetGenerationCostAsync(string id, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1.5 * (attempt + 1)), ct);
+            using var resp = await _http.GetAsync($"generation?id={Uri.EscapeDataString(id)}", ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                continue;
+            }
+            var root = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct));
+            var cost = root?["data"]?["total_cost"];
+            if (cost is not null)
+            {
+                return Dec(cost);
+            }
+        }
+        return null;
+    }
+
+    private async Task<(int Status, string Text)> PostAsync(string path, JsonObject body, CancellationToken ct)
+    {
+        using var resp = await _http.PostAsync(path, AsJson(body), ct);
+        return ((int)resp.StatusCode, await resp.Content.ReadAsStringAsync(ct));
+    }
+
+    private static StringContent AsJson(JsonNode body) =>
+        new(body.ToJsonString(), Encoding.UTF8, "application/json");
+
+    private static string? Str(JsonNode? n) =>
+        n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    private static int Int(JsonNode? n) =>
+        n is JsonValue v && v.TryGetValue<int>(out var i) ? i : 0;
+
+    internal static decimal Dec(JsonNode? n)
+    {
+        if (n is not JsonValue v)
+        {
+            return 0m;
+        }
+        if (v.TryGetValue<decimal>(out var d))
+        {
+            return d;
+        }
+        return v.TryGetValue<string>(out var s) && decimal.TryParse(s, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : 0m;
+    }
+}
