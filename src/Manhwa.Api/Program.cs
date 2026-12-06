@@ -369,9 +369,14 @@ static IResult NoKey() => Results.Problem(
     statusCode: StatusCodes.Status503ServiceUnavailable);
 
 static IResult Upstream(OpenRouterException ex) => Results.Problem(
-    ex.Status == 429
-        ? "OpenRouter rate limit reached. Free models allow 20 requests a minute and 50 a day until $10 of credits has been bought."
-        : ex.Message,
+    ex.Status switch
+    {
+        429 => "OpenRouter rate limit reached. Free models allow 20 requests a minute and 50 a day until $10 of credits has been bought.",
+        402 => "OpenRouter says this key can't afford the request: either your credit balance is low, or the key's own spending " +
+               "limit (set on the key at openrouter.ai/settings/keys) is nearly used up. Raise or remove the key's limit, or add credit. " +
+               "Details: " + ex.Message,
+        _ => ex.Message,
+    },
     statusCode: ex.Status == 429 ? StatusCodes.Status429TooManyRequests : StatusCodes.Status502BadGateway);
 
 internal sealed record SampleRequest(string? VoiceId);

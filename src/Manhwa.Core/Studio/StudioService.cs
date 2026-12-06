@@ -349,7 +349,7 @@ public sealed class StudioService(
             : string.Join("\n", p.Characters.Select(c => $"- {c.Describe(null)} (role: {c.Role})"));
         var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nNarration style: {Prompts.Narration(p.NarrationStyle)}\n" +
                    $"Premise: {p.Premise}\nMain characters:\n{cast}";
-        var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel);
+        var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel, maxTokens: 12000);
 
         var arc = new StoryArc
         {
@@ -506,7 +506,7 @@ public sealed class StudioService(
             }
             else
             {
-                var (json, cost) = await ChatJsonAsync(system, user, default);
+                var (json, cost) = await ChatJsonAsync(system, user, default, maxTokens: Math.Min(32000, 4000 + panelCount * 200));
                 panels = ParsePanels(json);
                 storyCost = cost;
                 title = Str(json["title"]);
@@ -755,7 +755,7 @@ public sealed class StudioService(
                 $"Write exactly {count} panels. Follow the story plan; do not skip ahead or repeat earlier panels. ");
             var user = $"{baseUser}\n\nSTORY PLAN\n{plan}\n\n{sofar}\n\n{task}";
             await Update(id, e => e.Progress = $"Writing the story: part {part + 1} of {arc.Parts.Count} ({panels.Count} panels so far)", 0);
-            var (json, c) = await ChatJsonAsync(system, user, default);
+            var (json, c) = await ChatJsonAsync(system, user, default, maxTokens: 4000 + count * 250);
             var written = ParsePanels(json).Take(count).ToList();
             written.ForEach(q => q.Part = part + 1);
             panels.AddRange(written);
@@ -764,9 +764,18 @@ public sealed class StudioService(
         return (panels, cost);
     }
 
-    private async Task<(JsonNode Json, decimal Cost)> ChatJsonAsync(string system, string user, CancellationToken ct, string? model = null)
+    /// <param name="maxTokens">
+    /// Always set: without it OpenRouter reserves the model's full output limit (e.g. 65,536 tokens) against the
+    /// key's spending limit and refuses the call with 402 even when the real cost is cents.
+    /// </param>
+    private async Task<(JsonNode Json, decimal Cost)> ChatJsonAsync(
+        string system, string user, CancellationToken ct, string? model = null, int maxTokens = 4000)
     {
-        var extra = model is null ? new JsonObject { ["reasoning"] = new JsonObject { ["effort"] = models.StoryReasoningEffort } } : null;
+        var extra = new JsonObject { ["max_tokens"] = maxTokens };
+        if (model is null)
+        {
+            extra["reasoning"] = new JsonObject { ["effort"] = models.StoryReasoningEffort };
+        }
         var result = await client.ChatAsync(model ?? models.StoryModel, system, user, extra, ct);
         var text = result.Content;
         var start = text.IndexOf('{');
