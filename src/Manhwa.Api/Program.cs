@@ -298,6 +298,9 @@ projects.MapPost("/{id}/arc/restore", (string id, RestoreArc req, ProjectStore s
         p.Arc = chosen;
     }, ct)));
 
+projects.MapPost("/{id}/arc/parts/{index:int}/revise", (string id, int index, ArcNote req, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.RevisePartAsync(id, index, req.Note ?? "", ct)));
+
 projects.MapPost("/{id}/arc/fit", (string id, ProjectStore store, CancellationToken ct) => Handle(async () =>
     await store.UpdateAsync(id, p =>
     {

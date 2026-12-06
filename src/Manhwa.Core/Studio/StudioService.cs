@@ -455,6 +455,76 @@ public sealed class StudioService(
         }, ct);
     }
 
+    /// <summary>Rewrites one part following the creator's note, leaving every other part as it is.</summary>
+    public async Task<Project> RevisePartAsync(string id, int index, string note, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var arc = p.Arc ?? throw new InvalidOperationException("Plan an outline first.");
+        if (index < 0 || index >= arc.Parts.Count)
+        {
+            throw new ArgumentException("No such part.");
+        }
+        if (arc.Parts[index].Locked)
+        {
+            throw new InvalidOperationException("This part is locked. Unlock it to let Opus change it.");
+        }
+        if (string.IsNullOrWhiteSpace(note))
+        {
+            throw new ArgumentException("Write what you'd like changed in this part.");
+        }
+        var target = arc.Parts[index];
+        var detailed = !string.IsNullOrWhiteSpace(target.Beats) || !string.IsNullOrWhiteSpace(target.Summary);
+        var outline = $"Logline: {arc.Logline}\nPacing: {arc.Pacing}\n" +
+                      string.Join("\n", arc.Parts.Select((x, i) =>
+                          $"Part {i + 1}{(i == index ? " (THE PART TO REVISE)" : "")}: {x.Title} ({x.Panels} panels, {x.Pace} pace). {OutlineOf(x)}" +
+                          (x.Summary.Length > 0 && i != index ? $" Summary: {x.Summary}" : "") +
+                          (x.EndsOn.Length > 0 && i != index ? $" Ends on: {x.EndsOn}" : ""))) +
+                      $"\nEnding: {arc.Ending}";
+        var current = new JsonObject
+        {
+            ["title"] = target.Title, ["pace"] = target.Pace, ["outline"] = OutlineOf(target),
+            ["summary"] = target.Summary, ["beats"] = new JsonArray(target.Beats.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(b => (JsonNode)b!).ToArray()),
+            ["ends_on"] = target.EndsOn,
+        };
+        var system =
+            "You are the head writer of a manhwa recap YouTube channel. The creator wants ONE part of the outline changed. " +
+            "Apply their note faithfully to that part only; keep whatever they did not ask to change. It must still follow on " +
+            "from the part before it and lead into the part after it, which stay exactly as they are. " +
+            "Reply with one JSON object only, no markdown: {\"title\": string, \"pace\": \"fast\"|\"medium\"|\"slow\", " +
+            "\"outline\": string" + (detailed ? ", \"summary\": string, \"beats\": [string], \"ends_on\": string" : "") + "}. " +
+            "title: 2 to 5 words. outline: ONE sentence saying what happens in the part. " +
+            (detailed
+                ? $"summary: 2 to 4 sentences. beats: concrete story beats in order, roughly one per 3 to 6 of its {target.Panels} panels (at least 3). ends_on: the hook into the next part. "
+                : "") +
+            Prompts.Rules(p.Content);
+        var user = $"{StoryBrief(p)}\n\nOUTLINE\n{outline}\n\nPART {index + 1} AS IT IS NOW\n{current.ToJsonString()}\n\n" +
+                   $"CREATOR'S NOTE FOR PART {index + 1}\n{note.Trim()}";
+        var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel, maxTokens: 3000);
+        return await store.UpdateAsync(id, x =>
+        {
+            if (x.Arc is null || index >= x.Arc.Parts.Count)
+            {
+                return;
+            }
+            Snapshot(x, $"Before revising part {index + 1}: {Shorten(note.Trim(), 50)}");
+            var part = x.Arc.Parts[index];
+            part.Title = Str(json["title"]) ?? part.Title;
+            part.Pace = Str(json["pace"]) is "fast" or "slow" or "medium" ? Str(json["pace"])! : part.Pace;
+            part.Outline = Str(json["outline"]) ?? part.Outline;
+            if (detailed)
+            {
+                part.Summary = Str(json["summary"]) ?? part.Summary;
+                if (json["beats"] is JsonArray beats && beats.Count > 0)
+                {
+                    part.Beats = string.Join("\n", beats.Select(Str).OfType<string>());
+                }
+                part.EndsOn = Str(json["ends_on"]) ?? part.EndsOn;
+            }
+            x.Arc.CostUsd += cost;
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
     /// <summary>Keeps the current arc in the history before it is replaced, so it can be restored.</summary>
     public static void Snapshot(Project x, string label)
     {

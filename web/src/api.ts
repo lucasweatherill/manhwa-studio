@@ -160,6 +160,7 @@ export const projects = {
   planArc: (id: string) => post<Project>(`${P(id)}/arc/plan`),
   saveArc: (id: string, arc: StoryArc) => put<Project>(`${P(id)}/arc`, arc),
   reviseArc: (id: string, note: string) => post<Project>(`${P(id)}/arc/revise`, { note }),
+  revisePart: (id: string, index: number, note: string) => post<Project>(`${P(id)}/arc/parts/${index}/revise`, { note }),
   detailArc: (id: string, parts?: number[]) => post<Project>(`${P(id)}/arc/detail`, { parts }),
   approvePortrait: (id: string, cid: string, approved: boolean) =>
     put<Project>(`${P(id)}/characters/${cid}/approve`, { approved }),

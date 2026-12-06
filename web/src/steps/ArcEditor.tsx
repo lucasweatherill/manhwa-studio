@@ -28,6 +28,8 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
   const [open, setOpen] = useState<Record<number, boolean>>({})
   const [note, setNote] = useState('')
   const [compact, setCompact] = useState(false)
+  const [partNote, setPartNote] = useState<Record<number, string>>({})
+  const [revising, setRevising] = useState<Record<number, boolean>>({})
   const [showHistory, setShowHistory] = useState(false)
   const [voiceOnly, setVoiceOnly] = useState<Record<number, boolean>>({})
   const saveState = useAutosave(arc, (a) => (a ? projects.saveArc(id, a).then(setProject) : Promise.resolve()), arc !== null)
@@ -41,13 +43,14 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
   /** Saves local edits first, runs a server action, and takes the arc it returns. */
   async function act(key: string, action: () => Promise<Project>) {
     setBusy(key)
-    await run(async () => {
+    const ok = await run(async () => {
       if (arc) await projects.saveArc(id, arc)
       const p = await action()
       setArc(p.arc)
       return p
     })
     setBusy(null)
+    return ok
   }
 
   const setPart = (i: number, patch: Partial<ArcPart>) =>
@@ -351,6 +354,14 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                     >
                       {hasDetail(p) ? 'Redo detail' : 'Add detail'}
                     </Button>
+                    <Button
+                      variant="ghost"
+                      disabled={p.locked}
+                      title={p.locked ? 'Unlock this part to let Opus change it' : 'Tell Opus what to change in just this part'}
+                      onClick={() => setRevising({ ...revising, [i]: !revising[i] })}
+                    >
+                      Revise this part
+                    </Button>
                     <Button variant="ghost" onClick={() => setOpen({ ...open, [i]: !expanded })}>
                       {expanded ? 'Hide detail' : hasDetail(p) ? 'Show detail' : 'Write detail myself'}
                     </Button>
@@ -372,6 +383,37 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                       </Button>
                     )}
                   </div>
+
+                  {revising[i] && !p.locked && (
+                    <div className="mt-2 rounded-md border border-dashed border-indigo-300 bg-indigo-50/40 p-2">
+                      <textarea
+                        className={`${inputClass} h-16`}
+                        placeholder="e.g. Make this part darker, have her betray him here instead of helping, add a fight in the subway."
+                        value={partNote[i] ?? ''}
+                        onChange={(e) => setPartNote({ ...partNote, [i]: e.target.value })}
+                      />
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="primary"
+                          busy={busy === `revise-${i}`}
+                          disabled={busy !== null || !(partNote[i] ?? '').trim()}
+                          onClick={() =>
+                            act(`revise-${i}`, () => projects.revisePart(id, i, partNote[i] ?? '')).then((ok) => {
+                              if (!ok) return
+                              setPartNote({ ...partNote, [i]: '' })
+                              setRevising({ ...revising, [i]: false })
+                            })
+                          }
+                        >
+                          Revise part {i + 1} (~$0.02)
+                        </Button>
+                        <span className="text-xs text-slate-500">
+                          Only this part changes{hasDetail(p) ? ', including its summary, beats and hook' : ''}. The other parts and
+                          the panel count stay as they are. Undo brings it back.
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   <MakePart
                     projectId={id}
@@ -482,7 +524,7 @@ function MakePart(props: {
   setVoiceOnly: (v: boolean) => void
   busy: string | null
   canMake: boolean
-  make: (newStory: boolean) => Promise<void>
+  make: (newStory: boolean) => Promise<unknown>
 }) {
   const { projectId, n, ep, voiceOnly, setVoiceOnly, busy, canMake, make } = props
   const running = ep?.isRunning ?? false
