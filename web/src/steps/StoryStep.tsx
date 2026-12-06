@@ -4,7 +4,21 @@ import type { StepProps } from '../ProjectPage'
 import { Button, Combo, Field, inputClass } from '../ui'
 import GenrePicker from './GenrePicker'
 
-const narrationStyles = ['Hype recap', 'Clear and faithful', 'Explainer', 'Light and funny', 'Dark and dramatic']
+/** Narration styles with an example line each. The name is what the story prompt receives. */
+const narrationGuide: { name: string; about: string; example: string }[] = [
+  { name: 'Hype recap', about: 'Fast, punchy, cliffhanger after cliffhanger. The classic manhwa recap channel voice.', example: 'He was the weakest hunter alive. Then the system chose him, and everything changed.' },
+  { name: 'Epic storyteller', about: 'Grand and cinematic, like a movie trailer or a legend being told.', example: 'In an age when gates tore the sky open, one boy would rise to close them all.' },
+  { name: 'Dark and dramatic', about: 'Slow, heavy, tense. Suits revenge, horror and tragedy.', example: 'They buried him with his family. They should have made sure he was dead.' },
+  { name: 'Clear and faithful', about: 'Calm, plain retelling that follows the events closely, no hype.', example: 'After the exam, Jin returned home and found a message waiting on his screen.' },
+  { name: 'First person (the hero tells it)', about: 'The main character narrates their own story. Personal and immersive.', example: 'I was the kid everyone stepped over. Until the day the floor gave way beneath me.' },
+  { name: 'Inner monologue', about: 'Third person narration mixed with the hero\'s thoughts in short asides.', example: 'Jin stared at the blue window. Level one? Seriously? Fine. Let\'s see how far it goes.' },
+  { name: 'Light and funny', about: 'Playful, sarcastic, pokes fun at the tropes. Suits comedy and rom-com.', example: 'Our hero has one skill: dodging. Dodging monsters, dodging rent, dodging his feelings.' },
+  { name: 'Romantic and emotional', about: 'Warm, soft and heartfelt. Lingers on glances and feelings.', example: 'She told herself it was only a contract. So why did her heart race when he smiled?' },
+  { name: 'Mystery and suspense', about: 'Withholds and teases. Plants questions the viewer wants answered.', example: 'Nobody noticed the girl in the back row. Nobody, except the thing that was hunting her.' },
+  { name: 'Explainer', about: 'Breaks down the world, power system and rules as the story goes. Good for complex settings.', example: 'Hunters are ranked E to S. An E-rank dies to a goblin. Jin was an E-rank. Until today.' },
+  { name: 'Documentary', about: 'Detached, factual, like a historian or nature documentary.', example: 'In the third year of the gate crisis, the academy accepted its least promising student.' },
+]
+const narrationStyles = narrationGuide.map((n) => n.name)
 
 export default function StoryStep({ project, run }: StepProps) {
   const [form, setForm] = useState<StoryFields>({
@@ -50,6 +64,15 @@ export default function StoryStep({ project, run }: StepProps) {
         <Field label="Narration style">
           <Combo listId="narration" value={form.narrationStyle} options={narrationStyles} onChange={(narrationStyle) => set({ narrationStyle })} />
         </Field>
+        {(() => {
+          const n = narrationGuide.find((g) => g.name === form.narrationStyle)
+          return n ? (
+            <div className="-mt-2 rounded-lg bg-slate-50 p-3 text-sm">
+              <p className="text-slate-700">{n.about}</p>
+              <p className="mt-1 italic text-slate-500">"{n.example}"</p>
+            </div>
+          ) : null
+        })()}
         <div className="grid grid-cols-2 gap-4">
           <Field label="Episode length (spoken minutes)">
             <input
