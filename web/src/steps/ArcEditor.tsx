@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { projects, type ArcPart, type Episode, type Project, type ReviewNote, type StoryArc } from '../api'
+import { projects, type ArcMoment, type ArcPart, type Episode, type Project, type ReviewNote, type StoryArc } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, Field, SaveBadge, inputClass, useAutosave, usd } from '../ui'
 import { statusLabel } from './EpisodeView'
@@ -218,6 +218,8 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
               </Field>
             </div>
           </div>
+
+          <Timeline project={project} arc={arc} setArc={setArc} busy={busy} act={act} mins={mins} />
 
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h4 className="font-semibold">Outline</h4>
@@ -955,6 +957,277 @@ function Editor(props: {
               )}
             </div>
           )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const momentKinds: Record<string, { label: string; colour: string; icon: string }> = {
+  hook: { label: 'Hook', colour: 'bg-indigo-500', icon: '★' },
+  reveal: { label: 'Reveal', colour: 'bg-violet-500', icon: '!' },
+  twist: { label: 'Twist', colour: 'bg-fuchsia-500', icon: '↯' },
+  fight: { label: 'Fight', colour: 'bg-rose-500', icon: '⚔' },
+  romance: { label: 'Romance', colour: 'bg-pink-400', icon: '♥' },
+  loss: { label: 'Loss', colour: 'bg-slate-600', icon: '✝' },
+  'power-up': { label: 'Power-up', colour: 'bg-sky-500', icon: '▲' },
+  climax: { label: 'Climax', colour: 'bg-amber-500', icon: '◆' },
+  other: { label: 'Other', colour: 'bg-slate-400', icon: '•' },
+}
+const stageShades = ['bg-slate-200', 'bg-emerald-200', 'bg-teal-300', 'bg-cyan-300', 'bg-sky-300']
+
+/**
+ * The whole story on one strip, to the same scale: parts, key moments, each character's looks and what's been made.
+ * Long stretches with no key moment are shaded so pacing gaps show up before anything is written.
+ */
+function Timeline(props: {
+  project: Project
+  arc: StoryArc
+  setArc: (a: StoryArc) => void
+  busy: string | null
+  act: (key: string, action: () => Promise<Project>) => Promise<boolean>
+  mins: (panels: number) => number
+}) {
+  const { project, arc, setArc, busy, act, mins } = props
+  const [editing, setEditing] = useState(false)
+  const total = Math.max(1, arc.parts.reduce((n, p) => n + Number(p.panels), 0))
+  const starts = arc.parts.map((_, i) => arc.parts.slice(0, i).reduce((n, x) => n + Number(x.panels), 0))
+  const pct = (panels: number) => `${(panels / total) * 100}%`
+  const moments = arc.moments ?? []
+
+  // Spread several moments in one part across it, in order.
+  const placed = moments.map((m, k) => {
+    const i = Math.min(Math.max(1, m.part), arc.parts.length) - 1
+    const same = moments.filter((x) => x.part === m.part)
+    const idx = same.indexOf(m)
+    const at = starts[i] + (Number(arc.parts[i].panels) * (idx + 1)) / (same.length + 1)
+    return { m, k, at }
+  })
+  // Quiet stretches: gaps with no key moment longer than 2 minutes and a fifth of the story.
+  const totalMin = mins(total)
+  const points = [0, ...placed.map((x) => x.at).sort((a, b) => a - b), total]
+  const gaps =
+    moments.length === 0
+      ? []
+      : points
+          .slice(1)
+          .map((b, j) => ({ a: points[j], b }))
+          .filter(({ a, b }) => mins(b - a) > Math.max(2, totalMin / 5))
+
+  const tickEvery = totalMin > 120 ? 30 : totalMin > 40 ? 10 : totalMin > 12 ? 5 : 1
+  const ticks = Array.from({ length: Math.floor(totalMin / tickEvery) + 1 }, (_, k) => k * tickEvery)
+  const setMoments = (ms: ArcMoment[]) => setArc({ ...arc, moments: ms })
+
+  const row = (label: string, content: React.ReactNode, hint?: string) => (
+    <div className="grid grid-cols-[150px_1fr] items-center gap-2">
+      <span className="truncate text-xs font-medium text-slate-600" title={hint ?? label}>
+        {label}
+      </span>
+      <div className="relative h-7 overflow-hidden rounded bg-slate-50">{content}</div>
+    </div>
+  )
+
+  return (
+    <div className="mb-4 rounded-lg border border-slate-200 p-3">
+      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+        <div className="max-w-3xl">
+          <p className="font-semibold">Timeline</p>
+          <p className="text-xs text-slate-500">
+            The whole story to scale: where the key moments land, when each character's look changes, and what's made. Shaded
+            stretches have no key moment for a while, which is where viewers tend to drop off.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="ghost" onClick={() => setEditing(!editing)}>
+            {editing ? 'Done editing moments' : 'Edit moments'}
+          </Button>
+          <Button
+            variant="secondary"
+            busy={busy === 'moments'}
+            disabled={busy !== null}
+            onClick={() => {
+              if (moments.length > 0 && !confirm('Replace the key moments with ones found in the current plan?')) return
+              act('moments', () => projects.findMoments(project.id))
+            }}
+          >
+            {moments.length ? 'Find again' : 'Find key moments'} (~{approx(PLAN_COST.moments)})
+          </Button>
+        </div>
+      </div>
+
+      <div className="space-y-1">
+        {/* Minute ruler */}
+        <div className="grid grid-cols-[150px_1fr] gap-2">
+          <span />
+          <div className="relative h-4 text-[10px] text-slate-400">
+            {ticks.map((t) => (
+              <span key={t} className="absolute -translate-x-1/2" style={{ left: `${(t / Math.max(0.01, totalMin)) * 100}%` }}>
+                {t}m
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {row(
+          'Parts',
+          arc.parts.map((p, i) => (
+            <div
+              key={i}
+              title={`Part ${i + 1}: ${p.title} (${p.pace}, ${p.panels} panels, ${mins(starts[i]).toFixed(1)} to ${mins(starts[i] + Number(p.panels)).toFixed(1)} min)`}
+              className={`absolute top-0 flex h-full items-center justify-center truncate border-r border-white px-1 text-[10px] font-medium text-white ${paceColour[p.pace] ?? 'bg-slate-400'}`}
+              style={{ left: pct(starts[i]), width: pct(Number(p.panels)) }}
+            >
+              {i + 1}. {p.title}
+            </div>
+          )),
+        )}
+
+        {row(
+          'Key moments',
+          <>
+            {gaps.map((g, j) => (
+              <div
+                key={j}
+                title={`No key moment from about ${mins(g.a).toFixed(1)} to ${mins(g.b).toFixed(1)} min`}
+                className="absolute top-0 h-full bg-[repeating-linear-gradient(45deg,#fde68a,#fde68a_4px,#fffbeb_4px,#fffbeb_8px)]"
+                style={{ left: pct(g.a), width: pct(g.b - g.a) }}
+              />
+            ))}
+            {placed.map(({ m, k, at }) => {
+              const kind = momentKinds[m.kind] ?? momentKinds.other
+              return (
+                <span
+                  key={k}
+                  title={`${kind.label}, part ${m.part}: ${m.label}`}
+                  className={`absolute top-1 flex h-5 w-5 -translate-x-1/2 items-center justify-center rounded-full text-[11px] font-bold text-white shadow ${kind.colour}`}
+                  style={{ left: pct(at) }}
+                >
+                  {kind.icon}
+                </span>
+              )
+            })}
+            {moments.length === 0 && (
+              <span className="absolute inset-0 flex items-center px-2 text-xs text-slate-400">
+                No key moments yet. Find them, or add your own.
+              </span>
+            )}
+          </>,
+        )}
+
+        {project.characters.map((c) => {
+          const stages = [...c.stages].sort((a, b) => a.fromPart - b.fromPart)
+          const segs = [
+            { from: 1, label: 'Starting look', drawn: !!c.portraitFile },
+            ...stages.map((s) => ({ from: s.fromPart, label: s.label, drawn: !!s.portraitFile })),
+          ]
+          return (
+            <div key={c.id}>
+              {row(
+                c.name,
+                segs.map((s, k) => {
+                  const a = starts[Math.min(Math.max(1, s.from), arc.parts.length) - 1] ?? 0
+                  const next = segs[k + 1]
+                  const b = next ? starts[Math.min(Math.max(1, next.from), arc.parts.length) - 1] ?? total : total
+                  return (
+                    <div
+                      key={k}
+                      title={`${c.name}: ${s.label}, from part ${s.from}${s.drawn ? '' : ' (no picture yet)'}`}
+                      className={`absolute top-0 flex h-full items-center truncate border-r-2 border-white px-1 text-[10px] text-slate-800 ${stageShades[k % stageShades.length]}`}
+                      style={{ left: pct(a), width: pct(Math.max(0, b - a)) }}
+                    >
+                      {s.drawn ? '' : '⚠ '}
+                      {s.label}
+                    </div>
+                  )
+                }),
+                `${c.name}'s looks over the story`,
+              )}
+            </div>
+          )
+        })}
+
+        {row(
+          'Made',
+          arc.parts.map((p, i) => {
+            const ep = project.partEpisodes[String(i + 1)]
+            const colour = ep?.status === 'done' ? 'bg-green-500' : ep?.isRunning ? 'animate-pulse bg-indigo-400' : ep?.status === 'failed' ? 'bg-red-400' : ''
+            return (
+              <div
+                key={i}
+                title={`Part ${i + 1}: ${ep ? statusLabel[ep.status] ?? ep.status : 'not made'}`}
+                className={`absolute top-1.5 h-4 border-r border-white ${colour}`}
+                style={{ left: pct(starts[i]), width: pct(Number(p.panels)) }}
+              />
+            )
+          }),
+        )}
+      </div>
+
+      <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-600">
+        {Object.entries(momentKinds).map(([k, v]) => (
+          <span key={k} className="flex items-center gap-1">
+            <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] text-white ${v.colour}`}>{v.icon}</span>
+            {v.label}
+          </span>
+        ))}
+        <span className="flex items-center gap-1">
+          <span className="h-3 w-5 bg-[repeating-linear-gradient(45deg,#fde68a,#fde68a_4px,#fffbeb_4px,#fffbeb_8px)]" /> Quiet stretch
+        </span>
+        <span>⚠ look not drawn yet</span>
+      </div>
+
+      {gaps.length > 0 && (
+        <p className="mt-2 text-xs text-amber-800">
+          {gaps.map((g) => `${mins(g.a).toFixed(1)} to ${mins(g.b).toFixed(1)} min`).join(', ')}: nothing big happens for a while.
+          Consider a reveal, fight or twist there, or shortening those parts. "Ask the editor" can suggest one.
+        </p>
+      )}
+
+      {editing && (
+        <div className="mt-3 space-y-1 border-t border-slate-100 pt-2">
+          {moments.map((m, k) => (
+            <div key={k} className="grid grid-cols-[110px_120px_1fr_auto] gap-2">
+              <select
+                className={inputClass}
+                value={m.part}
+                onChange={(e) => setMoments(moments.map((x, j) => (j === k ? { ...x, part: Number(e.target.value) } : x)))}
+              >
+                {arc.parts.map((_, i) => (
+                  <option key={i} value={i + 1}>
+                    Part {i + 1}
+                  </option>
+                ))}
+              </select>
+              <select
+                className={inputClass}
+                value={m.kind}
+                onChange={(e) => setMoments(moments.map((x, j) => (j === k ? { ...x, kind: e.target.value } : x)))}
+              >
+                {Object.entries(momentKinds).map(([key, v]) => (
+                  <option key={key} value={key}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                className={inputClass}
+                value={m.label}
+                onChange={(e) => setMoments(moments.map((x, j) => (j === k ? { ...x, label: e.target.value } : x)))}
+              />
+              <Button variant="ghost" onClick={() => setMoments(moments.filter((_, j) => j !== k))}>
+                Remove
+              </Button>
+            </div>
+          ))}
+          <Button
+            variant="ghost"
+            onClick={() => setMoments([...moments, { part: 1, kind: 'reveal', label: 'New moment' }])}
+          >
+            Add a moment
+          </Button>
+          <p className="text-xs text-slate-500">
+            Moments are markers for you and the editor; they don't change the story. A new draft or revision from Opus updates them.
+          </p>
         </div>
       )}
     </div>

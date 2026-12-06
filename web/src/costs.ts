@@ -4,6 +4,7 @@ export const PLAN_COST = {
   draft: 0.05, // brief outline of the whole story
   revise: 0.05, // whole outline rewritten from notes
   revisePart: 0.02, // one part rewritten
+  moments: 0.02, // key moments found in the plan
   review: 0.06, // the editor reads the whole plan and gives notes
   detail: (parts: number) => 0.01 + parts * 0.015, // summary, beats and hook per part
 }

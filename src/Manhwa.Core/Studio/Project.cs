@@ -142,6 +142,9 @@ public sealed class StoryArc
 
     public List<ArcPart> Parts { get; set; } = [];
     public string Ending { get; set; } = "";
+
+    /// <summary>Key reveals, twists, fights and turning points, placed on the timeline.</summary>
+    public List<ArcMoment> Moments { get; set; } = [];
     public int PlannedForPanels { get; set; }
     public decimal CostUsd { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -331,4 +334,14 @@ public sealed class ReviewNote
 
     /// <summary>open, applied, dismissed.</summary>
     public string State { get; set; } = "open";
+}
+
+public sealed class ArcMoment
+{
+    /// <summary>The part (1-based) it happens in.</summary>
+    public int Part { get; set; } = 1;
+
+    /// <summary>hook, reveal, twist, fight, romance, loss, power-up, climax, other.</summary>
+    public string Kind { get; set; } = "reveal";
+    public string Label { get; set; } = "";
 }

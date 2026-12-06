@@ -334,7 +334,10 @@ public sealed class StudioService(
     private static string OutlineSchema =>
         "Reply with one JSON object only, no markdown: {\"logline\": string, \"pacing\": string, \"parts\": [{\"title\": string, " +
         "\"pace\": \"fast\"|\"medium\"|\"slow\", \"panels\": number, \"outline\": string}], \"ending\": string, " +
-        "\"character_changes\": [{\"character\": string, \"from_part\": number, \"label\": string, \"changes\": string}]}. " +
+        "\"character_changes\": [{\"character\": string, \"from_part\": number, \"label\": string, \"changes\": string}], " +
+        "\"key_moments\": [{\"part\": number, \"kind\": \"hook\"|\"reveal\"|\"twist\"|\"fight\"|\"romance\"|\"loss\"|\"power-up\"|\"climax\"|\"other\", \"label\": string}]}. " +
+        "key_moments: the 5 to 12 moments viewers will remember (the hook, big reveals and twists, major fights, losses, " +
+        "power-ups, the climax), each with the 1-based part it lands in and a label of 2 to 6 words. " +
         "title: 2 to 5 words. outline: ONE sentence saying what happens in the part. " +
         "pacing: 2 or 3 sentences on the rhythm: where the hook lands (first 3 panels), where it slows or speeds up, where the " +
         "midpoint twist and the climax sit (rough panel numbers). ending: one sentence. " +
@@ -563,7 +566,8 @@ public sealed class StudioService(
             "Respect locked parts: suggest changes around them, not to them. " + Prompts.Rules(p.Content);
         var user = $"{StoryBrief(p)}\n\nLength: {arc.Parts.Count} parts, {total} panels, about {mins:0} minutes.\n" +
                    $"Logline: {arc.Logline}\nPacing plan: {arc.Pacing}\n\nPLAN\n{plan}\n\nEnding: {arc.Ending}" +
-                   (looks.Length > 0 ? $"\n\nPlanned changes in looks:{looks}" : "");
+                   (looks.Length > 0 ? $"\n\nPlanned changes in looks:{looks}" : "") +
+                   (arc.Moments.Count > 0 ? "\n\nKey moments: " + string.Join("; ", arc.Moments.Select(m => $"part {m.Part} {m.Kind}: {m.Label}")) : "");
         var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel, maxTokens: 4000);
         var notes = (json["notes"] as JsonArray ?? []).Select(n => new ReviewNote
         {
@@ -580,6 +584,44 @@ public sealed class StudioService(
         return await store.UpdateAsync(id, x =>
         {
             x.Review = new ArcReview { Summary = Str(json["summary"]) ?? "", Notes = notes, CostUsd = cost };
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
+    private static List<ArcMoment> ParseMoments(JsonNode? node, int parts) =>
+        (node as JsonArray ?? []).Select(n => new ArcMoment
+        {
+            Part = Math.Clamp(Int(n?["part"]) ?? 1, 1, Math.Max(1, parts)),
+            Kind = Str(n?["kind"]) is { Length: > 0 } k ? k : "other",
+            Label = Str(n?["label"]) ?? "",
+        }).Where(m => m.Label.Length > 0).OrderBy(m => m.Part).ToList();
+
+    /// <summary>Finds the key moments in the current plan (for plans made before moments existed, or after big edits).</summary>
+    public async Task<Project> FindMomentsAsync(string id, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var arc = p.Arc ?? throw new InvalidOperationException("Plan an outline first.");
+        var plan = string.Join("\n", arc.Parts.Select((x, i) =>
+            $"Part {i + 1}: {x.Title}. {OutlineOf(x)}" + (x.Beats.Length > 0 ? $" Beats: {x.Beats.Replace("\n", "; ")}" : "")));
+        var system =
+            "You mark the key moments on a manhwa story's timeline. Reply with one JSON object only, no markdown: " +
+            "{\"key_moments\": [{\"part\": number, \"kind\": \"hook\"|\"reveal\"|\"twist\"|\"fight\"|\"romance\"|\"loss\"|" +
+            "\"power-up\"|\"climax\"|\"other\", \"label\": string}]}. List the 5 to 12 moments viewers will remember, exactly as " +
+            "the plan has them (do not invent new events), each with its 1-based part and a label of 2 to 6 words.";
+        var (json, cost) = await ChatJsonAsync(system, $"Logline: {arc.Logline}\nPLAN\n{plan}\nEnding: {arc.Ending}", ct, models.PlanModel, maxTokens: 1500);
+        var moments = ParseMoments(json["key_moments"], arc.Parts.Count);
+        if (moments.Count == 0)
+        {
+            throw new InvalidOperationException("No key moments came back. Try again.");
+        }
+        return await store.UpdateAsync(id, x =>
+        {
+            if (x.Arc is null)
+            {
+                return;
+            }
+            x.Arc.Moments = moments;
+            x.Arc.CostUsd += cost;
             x.SpentUsd += cost;
         }, ct);
     }
@@ -660,6 +702,7 @@ public sealed class StudioService(
             PlannedForPanels = total,
             CostUsd = (previous?.CostUsd ?? 0) + cost,
             Parts = parts,
+            Moments = ParseMoments(json["key_moments"], parts.Count) is { Count: > 0 } found ? found : previous?.Moments ?? [],
         };
         var changes = (json["character_changes"] as JsonArray ?? [])
             .Select(n => (Name: Str(n?["character"]) ?? "", Stage: new CharacterStage

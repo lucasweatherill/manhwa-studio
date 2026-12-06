@@ -64,11 +64,13 @@ export type Character = {
 }
 export type CharacterStage = { id: string; label: string; fromPart: number; changes: string; portraitFile: string | null }
 export type ArcPart = { locked?: boolean; title: string; pace: string; panels: number; outline: string; summary: string; beats: string; endsOn: string }
+export type ArcMoment = { part: number; kind: string; label: string }
 export type StoryArc = {
   logline: string
   pacing: string
   parts: ArcPart[]
   ending: string
+  moments?: ArcMoment[]
   plannedForPanels: number
   costUsd: number
   createdAt: string
@@ -222,6 +224,7 @@ export const projects = {
   fillBeat: (id: string, slot: number, part: number, beat: number) => post<Project>(`${P(id)}/episode/${slot}/fill`, { part, beat }),
   saveBible: (id: string, part: number, facts: string[]) => put<Project>(`${P(id)}/bible/${part}`, { facts }),
   collectBible: (id: string, part: number) => post<Project>(`${P(id)}/bible/${part}/collect`),
+  findMoments: (id: string) => post<Project>(`${P(id)}/arc/moments`),
   reviewArc: (id: string) => post<Project>(`${P(id)}/arc/review`),
   setNoteStates: (id: string, states: Record<string, string>) => put<Project>(`${P(id)}/arc/review/notes`, { states }),
   startQueue: (id: string, audioOnly: boolean) => post<Project>(`${P(id)}/queue`, { audioOnly }),
