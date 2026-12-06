@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 
 type Variant = 'primary' | 'secondary' | 'ghost'
 const styles: Record<Variant, string> = {
@@ -37,27 +37,88 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 
 export const inputClass = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm'
 
-/** Text input with a dropdown of suggestions; any custom value is allowed. */
+const OTHER = '__other__'
+
+/**
+ * A dropdown that always shows every option, plus "Other..." for a custom value.
+ * With `multi`, it is a free text field and each option is a chip that adds (or removes) that word.
+ */
 export function Combo({
   value,
   options,
   onChange,
-  listId,
+  multi,
 }: {
   value: string
   options: string[]
   onChange: (v: string) => void
-  listId: string
+  listId?: string
+  multi?: boolean
 }) {
+  const [custom, setCustom] = useState(false)
+
+  if (multi) {
+    const parts = value.split(',').map((s) => s.trim()).filter(Boolean)
+    const toggle = (o: string) =>
+      onChange((parts.includes(o) ? parts.filter((p) => p !== o) : [...parts, o]).join(', '))
+    return (
+      <div className="space-y-2">
+        <input className={inputClass} value={value} onChange={(e) => onChange(e.target.value)} />
+        <div className="flex flex-wrap gap-1.5">
+          {options.map((o) => {
+            const on = parts.includes(o)
+            return (
+              <button
+                key={o}
+                type="button"
+                onClick={() => toggle(o)}
+                className={`rounded-full border px-2.5 py-0.5 text-xs ${on ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
+              >
+                {on ? '✓ ' : '+ '}
+                {o}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  const known = options.includes(value)
+  const showInput = custom || (!known && value !== '')
   return (
-    <>
-      <input className={inputClass} list={listId} value={value} onChange={(e) => onChange(e.target.value)} />
-      <datalist id={listId}>
+    <div className="space-y-2">
+      <select
+        className={inputClass}
+        value={showInput ? OTHER : value}
+        onChange={(e) => {
+          if (e.target.value === OTHER) {
+            setCustom(true)
+            onChange('')
+          } else {
+            setCustom(false)
+            onChange(e.target.value)
+          }
+        }}
+      >
+        {!known && !showInput && <option value="">Choose...</option>}
         {options.map((o) => (
-          <option key={o} value={o} />
+          <option key={o} value={o}>
+            {o}
+          </option>
         ))}
-      </datalist>
-    </>
+        <option value={OTHER}>Other (type your own)...</option>
+      </select>
+      {showInput && (
+        <input
+          className={inputClass}
+          autoFocus={custom}
+          placeholder="Type your own"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      )}
+    </div>
   )
 }
 

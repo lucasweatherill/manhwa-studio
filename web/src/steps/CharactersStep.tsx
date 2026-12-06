@@ -11,7 +11,11 @@ const options = {
   hair: ['Black', 'Dark brown', 'Brown', 'Blonde', 'Platinum', 'Red', 'Auburn', 'Silver', 'White', 'Blue', 'Pink', 'Purple', 'Green'],
   eyes: ['Brown', 'Dark brown', 'Black', 'Blue', 'Green', 'Grey', 'Hazel', 'Amber', 'Red', 'Gold', 'Violet'],
   body: ['Slim', 'Athletic', 'Muscular', 'Average', 'Curvy', 'Stocky', 'Heavy-set', 'Petite'],
-  traits: ['beautiful', 'handsome', 'charismatic', 'cold stare', 'scar over left eye', 'always smiling', 'regal bearing', 'tattooed arms'],
+  traits: [
+    'beautiful', 'handsome', 'cute', 'buxom', 'charismatic', 'elegant', 'rugged', 'mysterious', 'intimidating',
+    'cold stare', 'gentle smile', 'always smiling', 'regal bearing', 'scar over left eye', 'tattooed arms', 'freckles',
+    'glasses', 'eyepatch', 'pierced ears', 'long flowing hair', 'messy hair', 'glowing eyes',
+  ],
 }
 
 const newCharacter = (n: number): Character => ({
@@ -195,7 +199,7 @@ export default function CharactersStep({ project, run }: StepProps) {
               </Field>
               <div className="sm:col-span-2 lg:col-span-3">
                 <Field label="Special traits" hint="Anything else, e.g. beautiful, charismatic, scar over left eye">
-                  <Combo listId="traits" value={c.traits} options={options.traits} onChange={(v) => edit(i, { traits: v })} />
+                  <Combo multi listId="traits" value={c.traits} options={options.traits} onChange={(v) => edit(i, { traits: v })} />
                 </Field>
               </div>
               <div className="sm:col-span-2 lg:col-span-3">

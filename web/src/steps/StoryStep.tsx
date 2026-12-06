@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { projects, type StoryFields } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, Combo, Field, inputClass } from '../ui'
+import GenrePicker from './GenrePicker'
 
-const genres = ['Sci-fi action', 'Fantasy adventure', 'Dark fantasy', 'Murim / martial arts', 'Modern action', 'Romance drama', 'Horror', 'Regression / revenge', 'System / dungeon hunter', 'Historical drama', 'Comedy']
 const narrationStyles = ['Hype recap', 'Clear and faithful', 'Explainer', 'Light and funny', 'Dark and dramatic']
 
 export default function StoryStep({ project, run }: StepProps) {
@@ -34,9 +34,11 @@ export default function StoryStep({ project, run }: StepProps) {
         <Field label="Title">
           <input className={inputClass} value={form.title} onChange={(e) => set({ title: e.target.value })} />
         </Field>
-        <Field label="Genre and theme" hint="Pick one or type your own. The art style and outfits are based on it.">
-          <Combo listId="genres" value={form.genre} options={genres} onChange={(genre) => set({ genre })} />
-        </Field>
+        <div className="text-sm">
+          <span className="mb-1 block font-medium text-slate-700">Genre and theme</span>
+          <GenrePicker value={form.genre} onChange={(genre) => set({ genre })} />
+          <span className="mt-1 block text-xs text-slate-500">The art style samples and character outfits are based on this.</span>
+        </div>
         <Field label="Premise" hint="A paragraph is enough: who, where, what goes wrong, what's at stake.">
           <textarea
             className={`${inputClass} h-40`}
