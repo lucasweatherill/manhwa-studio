@@ -40,6 +40,9 @@ public sealed class Project
     /// </summary>
     public Dictionary<int, List<string>> Bible { get; set; } = [];
 
+    /// <summary>Making every unfinished part in a row, pausing at the daily voice limit.</summary>
+    public PartQueue? Queue { get; set; }
+
     /// <summary>Earlier versions of the arc, newest first, for undo.</summary>
     public List<StoryArc> ArcHistory { get; set; } = [];
     public decimal SpentUsd { get; set; }
@@ -221,6 +224,9 @@ public sealed class Episode
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? FinishedAt { get; set; }
 
+    /// <summary>The last failure was OpenRouter's rate limit (HTTP 429), e.g. the free voice model's daily limit.</summary>
+    public bool RateLimited { get; set; }
+
     /// <summary>Panels were changed (text, picture or narration) since the video or MP3 was built.</summary>
     public bool Edited { get; set; }
 
@@ -279,4 +285,20 @@ public sealed class Chapter
 {
     public double Seconds { get; set; }
     public string Title { get; set; } = "";
+}
+
+public sealed class PartQueue
+{
+    /// <summary>running, waiting (paused at a rate limit until ResumeAt), done, stopped, failed.</summary>
+    public string Status { get; set; } = "running";
+    public bool AudioOnly { get; set; }
+
+    /// <summary>The parts (1-based) to make, in order.</summary>
+    public List<int> Parts { get; set; } = [];
+    public int Current { get; set; }
+    public List<int> Done { get; set; } = [];
+    public DateTimeOffset? ResumeAt { get; set; }
+    public string Message { get; set; } = "";
+    public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? FinishedAt { get; set; }
 }

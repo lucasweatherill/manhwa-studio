@@ -105,6 +105,17 @@ export type Episode = {
   isRunning: boolean
   edited: boolean
 }
+export type PartQueue = {
+  status: 'running' | 'waiting' | 'done' | 'stopped' | 'failed'
+  audioOnly: boolean
+  parts: number[]
+  current: number
+  done: number[]
+  resumeAt: string | null
+  message: string
+  startedAt: string
+  finishedAt: string | null
+}
 export type Chapter = { seconds: number; title: string }
 export type FinalCut = {
   status: '' | 'building' | 'done' | 'failed'
@@ -142,6 +153,7 @@ export type Project = {
   partEpisodes: Record<string, Episode>
   final: FinalCut | null
   bible: Record<string, string[]>
+  queue: PartQueue | null
   styles: StyleOption[]
   chosenStyle: number | null
   characters: Character[]
@@ -199,6 +211,9 @@ export const projects = {
   fillBeat: (id: string, slot: number, part: number, beat: number) => post<Project>(`${P(id)}/episode/${slot}/fill`, { part, beat }),
   saveBible: (id: string, part: number, facts: string[]) => put<Project>(`${P(id)}/bible/${part}`, { facts }),
   collectBible: (id: string, part: number) => post<Project>(`${P(id)}/bible/${part}/collect`),
+  startQueue: (id: string, audioOnly: boolean) => post<Project>(`${P(id)}/queue`, { audioOnly }),
+  resumeQueue: (id: string) => post<Project>(`${P(id)}/queue/resume`),
+  stopQueue: (id: string) => post<Project>(`${P(id)}/queue/stop`),
   buildFinal: (id: string, audioOnly: boolean) => post<Project>(`${P(id)}/final`, { audioOnly }),
   draftKit: (id: string) => post<Project>(`${P(id)}/final/kit`),
   saveKit: (id: string, kit: { title?: string; description?: string; tags?: string; thumbnailIdea?: string; thumbnailText?: string }) =>

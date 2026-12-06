@@ -675,6 +675,15 @@ public sealed class StudioService(
     /// </summary>
     public async Task<Project> StartEpisodeAsync(string id, string mode, bool audioOnly = false, bool newStory = false, int part = 0, CancellationToken ct = default)
     {
+        if (QueueRunning(id))
+        {
+            throw new InvalidOperationException("All parts are being made in a queue. Stop the queue first.");
+        }
+        return await StartEpisodeCoreAsync(id, mode, audioOnly, newStory, part, ct);
+    }
+
+    private async Task<Project> StartEpisodeCoreAsync(string id, string mode, bool audioOnly, bool newStory, int part, CancellationToken ct)
+    {
         if (IsRunning(id))
         {
             throw new InvalidOperationException("An episode is already being made for this story.");
@@ -751,6 +760,7 @@ public sealed class StudioService(
             var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, panels[i].Narration, voiceSettings.Voice));
             var file = $"{Prefix(part)}-voice-{i + 1:000}-{Stamp()}.mp3";
             await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes);
+            panels[i].AudioFile = file; // the video step reads the names from this list
             var n = i + 1;
             await Update(id, part, e =>
             {
@@ -854,6 +864,7 @@ public sealed class StudioService(
                     }
                     var file = $"{Prefix(part)}-panel-{i + 1:000}-{Stamp()}.png";
                     var cost = await DrawPanelAsync(id, p, style, panel, file, refCache);
+                    panel.ImageFile = file; // the video step reads the names from this list
                     var done = Interlocked.Increment(ref drawn);
                     await Update(id, part, e =>
                     {
@@ -913,6 +924,7 @@ public sealed class StudioService(
             {
                 e.Status = "failed";
                 e.Error = ex.Message;
+                e.RateLimited = ex is OpenRouterException { Status: 429 };
                 e.FinishedAt = DateTimeOffset.UtcNow;
             }, 0);
         }
@@ -1250,6 +1262,178 @@ public sealed class StudioService(
             x.Final.CostUsd += img.CostUsd;
             x.SpentUsd += img.CostUsd;
         }, ct);
+    }
+
+    // ---------- Making every part in a queue ----------
+
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _queues = new();
+
+    public bool QueueRunning(string id) => _queues.ContainsKey(id);
+
+    /// <summary>The parts still to make: not finished, or finished without the file this mode needs.</summary>
+    private static List<int> PartsToMake(Project p, bool audioOnly) =>
+        Enumerable.Range(1, p.Arc?.Parts.Count ?? 0)
+            .Where(n => !(p.PartEpisodes.TryGetValue(n, out var e) && e.Status == "done" &&
+                          (audioOnly ? e.AudioFile ?? e.VideoFile : e.VideoFile) is not null))
+            .ToList();
+
+    /// <summary>Makes every unfinished part, one after another. Stops for the day at the voice limit and carries on after.</summary>
+    public async Task<Project> StartQueueAsync(string id, bool audioOnly, CancellationToken ct = default)
+    {
+        if (QueueRunning(id) || IsRunning(id))
+        {
+            throw new InvalidOperationException("Something is already being made for this story. Wait for it to finish, or stop it.");
+        }
+        var p = await Load(id, ct);
+        RequirePremise(p);
+        if (p.Arc is not { Parts.Count: > 0 })
+        {
+            throw new InvalidOperationException("Plan the story arc first.");
+        }
+        if (!audioOnly && p.Style is null)
+        {
+            throw new InvalidOperationException("Choose an art style first.");
+        }
+        var parts = PartsToMake(p, audioOnly);
+        if (parts.Count == 0)
+        {
+            throw new InvalidOperationException("Every part is already made.");
+        }
+        var updated = await store.UpdateAsync(id, x => x.Queue = new PartQueue
+        {
+            AudioOnly = audioOnly,
+            Parts = parts,
+            Current = parts[0],
+            Message = $"Making part {parts[0]}",
+        }, ct);
+        RunQueue(id);
+        return updated;
+    }
+
+    /// <summary>Carries on a waiting or interrupted queue (also called by the background watcher).</summary>
+    public async Task<Project> ResumeQueueAsync(string id, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        if (p.Queue is not { Status: "waiting" or "running" } || QueueRunning(id))
+        {
+            return p;
+        }
+        if (IsRunning(id))
+        {
+            throw new InvalidOperationException("Something else is being made for this story. Try again when it finishes.");
+        }
+        var updated = await store.UpdateAsync(id, x =>
+        {
+            x.Queue!.Status = "running";
+            x.Queue.ResumeAt = null;
+            x.Queue.Message = "Carrying on";
+        }, ct);
+        RunQueue(id);
+        return updated;
+    }
+
+    public async Task<Project> StopQueueAsync(string id, CancellationToken ct = default)
+    {
+        if (_queues.TryGetValue(id, out var cts))
+        {
+            await cts.CancelAsync();
+        }
+        return await store.UpdateAsync(id, x =>
+        {
+            if (x.Queue is { Status: "running" or "waiting" } q)
+            {
+                q.Status = "stopped";
+                q.ResumeAt = null;
+                q.Message = "Stopped. The part being made finishes first; what's made is kept.";
+                q.FinishedAt = DateTimeOffset.UtcNow;
+            }
+        }, ct);
+    }
+
+    private void RunQueue(string id)
+    {
+        var cts = new CancellationTokenSource();
+        if (!_queues.TryAdd(id, cts))
+        {
+            return;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await RunQueueAsync(id, cts.Token);
+            }
+            finally
+            {
+                _queues.TryRemove(id, out _);
+            }
+        });
+    }
+
+    private async Task RunQueueAsync(string id, CancellationToken stop)
+    {
+        Task Set(Action<PartQueue> change) => store.UpdateAsync(id, x => { if (x.Queue is { } q) { change(q); } });
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var p = await Load(id, default);
+                var q = p.Queue!;
+                var next = q.Parts.Where(n => !q.Done.Contains(n)).Cast<int?>().FirstOrDefault();
+                if (next is not { } part)
+                {
+                    await Set(x =>
+                    {
+                        x.Status = "done";
+                        x.Message = $"All {x.Parts.Count} parts made.";
+                        x.FinishedAt = DateTimeOffset.UtcNow;
+                    });
+                    return;
+                }
+                await Set(x => { x.Current = part; x.Message = $"Making part {part} ({x.Done.Count + 1} of {x.Parts.Count})"; });
+                // Reuses whatever this part already has (story, pictures, recorded lines), so a resumed part picks up where it stopped.
+                await StartEpisodeCoreAsync(id, "test", q.AudioOnly, newStory: false, part, default);
+                if (_episodes.TryGetValue(id, out var job))
+                {
+                    await job;
+                }
+                var e = GetEpisode(await Load(id, default), part);
+                if (e is { Status: "done" })
+                {
+                    await Set(x => x.Done.Add(part));
+                    continue;
+                }
+                if (e is { RateLimited: true })
+                {
+                    // Free models have a daily request limit. Rather than guess when it resets, try again every hour;
+                    // a refused try costs nothing, and the part picks up from the last line recorded.
+                    await Set(x =>
+                    {
+                        x.Status = "waiting";
+                        x.ResumeAt = DateTimeOffset.UtcNow.AddHours(1);
+                        x.Message = $"Hit OpenRouter's rate limit during part {part} (the free voice model allows a set number of " +
+                                    "recordings a day). Trying again every hour while the app is running.";
+                    });
+                    return;
+                }
+                await Set(x =>
+                {
+                    x.Status = "failed";
+                    x.Message = $"Part {part} failed: {e?.Error ?? "unknown error"}. Fix it, then start the queue again; finished parts are kept.";
+                    x.FinishedAt = DateTimeOffset.UtcNow;
+                });
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            await Set(x =>
+            {
+                x.Status = "failed";
+                x.Message = ex.Message;
+                x.FinishedAt = DateTimeOffset.UtcNow;
+            });
+        }
     }
 
     // ---------- Story bible ----------

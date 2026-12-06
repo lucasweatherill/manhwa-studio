@@ -490,6 +490,8 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
             </div>
           </div>
 
+          <MakeAllParts project={project} setProject={setProject} run={run} />
+
           <StoryBible project={project} setProject={setProject} run={run} />
 
           <div className="mt-4 rounded-lg bg-slate-50 p-3 text-sm">
@@ -662,5 +664,141 @@ function StoryBible({ project, setProject, run }: StepProps) {
         })}
       </div>
     </details>
+  )
+}
+
+/** Makes every unfinished part in a row; pauses at the free voice model's daily limit and carries on after it resets. */
+function MakeAllParts({ project, run }: StepProps) {
+  const id = project.id
+  const q = project.queue
+  const [audioOnly, setAudioOnly] = useState(q?.audioOnly ?? false)
+  const [busy, setBusy] = useState(false)
+  const parts = project.arc?.parts ?? []
+  const toMake = parts
+    .map((p, i) => ({ p, n: i + 1, ep: project.partEpisodes[String(i + 1)] }))
+    .filter(({ ep }) => !(ep && ep.status === 'done' && (audioOnly ? ep.audioFile ?? ep.videoFile : ep.videoFile)))
+  const panels = toMake.reduce((t, x) => t + Number(x.p.panels), 0)
+  const undetailed = toMake.filter((x) => !hasDetail(x.p)).map((x) => x.n)
+  const active = q?.status === 'running' || q?.status === 'waiting'
+  const days = Math.ceil(panels / 50)
+
+  async function act(action: () => Promise<Project>) {
+    setBusy(true)
+    await run(action)
+    setBusy(false)
+  }
+
+  return (
+    <div className="mt-4 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 text-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-3xl">
+          <p className="font-semibold">Make all parts</p>
+          <p className="text-slate-600">
+            Makes every part that isn't finished yet, one after another, reusing anything already made. If OpenRouter's daily limit
+            on the free voice model is reached, it pauses and tries again every hour, carrying on by itself once the limit
+            resets, as long as the app is running.
+          </p>
+        </div>
+        {!active && (
+          <div className="flex rounded-lg border border-slate-200 bg-white">
+            {[
+              [false, 'Video'],
+              [true, 'Voice only (MP3)'],
+            ].map(([v, label]) => (
+              <button
+                key={String(label)}
+                className={`rounded-lg px-3 py-1 ${audioOnly === v ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}
+                onClick={() => setAudioOnly(v as boolean)}
+              >
+                {label as string}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {!active && (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <Button
+            variant="primary"
+            busy={busy}
+            disabled={busy || toMake.length === 0}
+            onClick={() => {
+              if (!confirm(`Make ${toMake.length} part${toMake.length === 1 ? '' : 's'} (${panels} panels), about ${approx(toMake.reduce((t, x) => t + episodeCost(Number(x.p.panels), audioOnly), 0))}?`)) return
+              act(() => projects.startQueue(id, audioOnly))
+            }}
+          >
+            {toMake.length === 0
+              ? 'Every part is made'
+              : `Make ${toMake.length} part${toMake.length === 1 ? '' : 's'} (~${approx(toMake.reduce((t, x) => t + episodeCost(Number(x.p.panels), audioOnly), 0))})`}
+          </Button>
+          {toMake.length > 0 && (
+            <span className="text-xs text-slate-500">
+              {panels} panels, so {panels} voice recordings
+              {days > 1 && `: about ${days} days on the free voice model's ~50 a day (1,000 a day once you've bought $10 of OpenRouter credit)`}
+              .
+            </span>
+          )}
+          {undetailed.length > 0 && (
+            <span className="text-xs text-amber-700">
+              Parts {undetailed.join(', ')} have no detail, so they'll be written from their one-line outline.
+            </span>
+          )}
+        </div>
+      )}
+
+      {q && (
+        <div className="mt-3 rounded-md bg-white p-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                q.status === 'running'
+                  ? 'bg-indigo-100 text-indigo-800'
+                  : q.status === 'waiting'
+                    ? 'bg-amber-100 text-amber-800'
+                    : q.status === 'done'
+                      ? 'bg-green-100 text-green-800'
+                      : q.status === 'failed'
+                        ? 'bg-red-100 text-red-800'
+                        : 'bg-slate-100 text-slate-700'
+              }`}
+            >
+              {{ running: 'Making', waiting: 'Paused for the limit', done: 'Finished', stopped: 'Stopped', failed: 'Stopped on an error' }[q.status]}
+            </span>
+            <span className="text-xs text-slate-600">
+              {q.done.length} of {q.parts.length} parts made{q.audioOnly ? ' (voice only)' : ''}
+            </span>
+            <span className="flex-1" />
+            {q.status === 'waiting' && (
+              <Button variant="secondary" busy={busy} disabled={busy} onClick={() => act(() => projects.resumeQueue(id))}>
+                Try now
+              </Button>
+            )}
+            {active && (
+              <Button variant="ghost" disabled={busy} onClick={() => act(() => projects.stopQueue(id))}>
+                Stop
+              </Button>
+            )}
+          </div>
+          <div className="mt-2 flex h-2 overflow-hidden rounded bg-slate-200">
+            {q.parts.map((n) => (
+              <div
+                key={n}
+                title={`Part ${n}`}
+                className={`flex-1 border-r border-white ${
+                  q.done.includes(n) ? 'bg-green-500' : n === q.current && q.status === 'running' ? 'animate-pulse bg-indigo-500' : ''
+                }`}
+              />
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-slate-600">
+            {q.message}
+            {q.status === 'running' && project.partEpisodes[String(q.current)]?.isRunning &&
+              ` · ${project.partEpisodes[String(q.current)].progress}`}
+            {q.status === 'waiting' && q.resumeAt && ` Next try at ${new Date(q.resumeAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}
+          </p>
+        </div>
+      )}
+    </div>
   )
 }

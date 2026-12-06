@@ -28,6 +28,7 @@ if (!string.IsNullOrWhiteSpace(apiKey))
 builder.Services.AddSingleton(new ProjectStore(dataDir));
 builder.Services.AddSingleton(new Ffmpeg());
 builder.Services.AddProblemDetails();
+builder.Services.AddHostedService<QueueWatcher>();
 
 var app = builder.Build();
 app.UseDefaultFiles();
@@ -362,6 +363,15 @@ projects.MapPut("/{id}/bible/{part:int}", (string id, int part, BibleFacts req, 
 
 projects.MapPost("/{id}/bible/{part:int}/collect", (string id, int part, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.CollectBibleAsync(id, part, ct)));
+
+projects.MapPost("/{id}/queue", (string id, StartFinal req, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.StartQueueAsync(id, req.AudioOnly ?? false, ct)));
+
+projects.MapPost("/{id}/queue/resume", (string id, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.ResumeQueueAsync(id, ct)));
+
+projects.MapPost("/{id}/queue/stop", (string id, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.StopQueueAsync(id, ct)));
 
 projects.MapPost("/{id}/final", (string id, StartFinal req, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.StartFinalAsync(id, req.AudioOnly ?? false, ct)));
