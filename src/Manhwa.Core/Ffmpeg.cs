@@ -117,6 +117,21 @@ public sealed class Ffmpeg
             outFile,
         ]);
 
+    /// <summary>
+    /// Burns SRT captions into a video: bold white text with a dark outline near the bottom, the usual recap look.
+    /// Runs in the captions' folder so the file name needs no escaping inside the filter (Windows paths break it).
+    /// </summary>
+    public Task BurnCaptionsAsync(string video, string srtInWorkDir, string outFile, string workDir) =>
+        RunAsync(_ffmpeg,
+        [
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-i", Path.GetFullPath(video),
+            "-vf", $"subtitles={Path.GetFileName(srtInWorkDir)}:force_style='FontName=Arial,Fontsize=20,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,MarginV=28'",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-an",
+            Path.GetFullPath(outFile),
+        ], workDir);
+
     /// <summary>The audio of any file (MP3 or MP4) as 48 kHz stereo WAV, for joining.</summary>
     public Task ToWavAsync(string input, string outWav) =>
         RunAsync(_ffmpeg, ["-y", "-hide_banner", "-loglevel", "error", "-i", input, "-vn", "-ar", "48000", "-ac", "2", outWav]);
@@ -132,10 +147,11 @@ public sealed class Ffmpeg
             outFile,
         ]);
 
-    private static async Task<string> RunAsync(string exe, IEnumerable<string> args)
+    private static async Task<string> RunAsync(string exe, IEnumerable<string> args, string? workDir = null)
     {
         var psi = new ProcessStartInfo(exe)
         {
+            WorkingDirectory = workDir ?? "",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,

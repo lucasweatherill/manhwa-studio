@@ -76,6 +76,14 @@ export default function EpisodeView({
               <a className="text-indigo-700 hover:underline" href={projects.file(id, ep.audioFile)} download>
                 Download MP3
               </a>
+              {ep.status === 'done' && (
+                <>
+                  {' · '}
+                  <a className="text-indigo-700 hover:underline" href={projects.captions(id, ep.mode === 'part' ? ep.part : 0)} download>
+                    Captions (SRT)
+                  </a>
+                </>
+              )}
               {ep.videoSeconds != null && ` · ${Math.floor(ep.videoSeconds / 60)}:${String(Math.round(ep.videoSeconds % 60)).padStart(2, '0')}`}
             </p>
           </div>
@@ -92,6 +100,15 @@ export default function EpisodeView({
             <a className="text-indigo-700 hover:underline" href={projects.file(id, ep.videoFile)} download>
               Download video
             </a>
+            {ep.status === 'done' && (
+              <>
+                {' · '}
+                <a className="text-indigo-700 hover:underline" href={projects.captions(id, ep.mode === 'part' ? ep.part : 0)} download>
+                  Captions (SRT)
+                </a>
+                {ep.captionsBurned && <span className="text-slate-500"> · captions burned in</span>}
+              </>
+            )}
             {ep.videoSeconds != null && ` · ${Math.floor(ep.videoSeconds / 60)}:${String(Math.round(ep.videoSeconds % 60)).padStart(2, '0')}`}
           </p>
         )}

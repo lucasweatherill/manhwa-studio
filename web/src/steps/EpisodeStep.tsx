@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, projects, type Status } from '../api'
 import type { StepProps } from '../ProjectPage'
-import { Button } from '../ui'
+import { Button, CaptionToggle } from '../ui'
 import EpisodeView from './EpisodeView'
 import { approx, episodeCost } from '../costs'
 
@@ -111,6 +111,11 @@ export default function EpisodeStep(props: StepProps) {
               </button>
             ))}
           </div>
+          {!audioOnly && (
+            <div className="mb-3">
+              <CaptionToggle burn={project.burnCaptions} onChange={(b) => run(() => projects.setBurnCaptions(id, b))} />
+            </div>
+          )}
           {audioOnly && (
             <p className="mb-3 text-xs text-slate-500">
               Writes the story and records the narration as one MP3, with no pictures. Costs only the story writing, so

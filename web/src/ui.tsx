@@ -184,3 +184,19 @@ export function SaveBadge({ state }: { state: SaveState }) {
   const text = { saved: 'All changes saved', pending: 'Unsaved changes...', saving: 'Saving...', error: 'Could not save. Will retry on next change.' }[state]
   return <span className={`text-xs ${state === 'error' ? 'text-red-600' : 'text-slate-500'}`}>{text}</span>
 }
+
+/** Burn captions into videos (a project setting). SRT files for YouTube are always available. */
+export function CaptionToggle({ burn, onChange }: { burn: boolean; onChange: (burn: boolean) => void }) {
+  return (
+    <label className="flex items-start gap-2 text-sm">
+      <input type="checkbox" className="mt-1" checked={burn} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        Burn captions into the video
+        <span className="block text-xs text-slate-500">
+          Bold white words at the bottom, always visible, for people watching with the sound off. Either way you get an SRT
+          file to upload to YouTube as subtitles, which viewers can turn on or off. Takes effect on the next build or rebuild.
+        </span>
+      </span>
+    </label>
+  )
+}

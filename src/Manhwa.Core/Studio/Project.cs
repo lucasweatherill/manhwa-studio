@@ -43,6 +43,9 @@ public sealed class Project
     /// <summary>Making every unfinished part in a row, pausing at the daily voice limit.</summary>
     public PartQueue? Queue { get; set; }
 
+    /// <summary>Burn captions into videos (they always come as an SRT file for YouTube too).</summary>
+    public bool BurnCaptions { get; set; }
+
     /// <summary>The editor's latest notes on the outline. Advice only: nothing changes until the creator applies a note.</summary>
     public ArcReview? Review { get; set; }
 
@@ -230,6 +233,9 @@ public sealed class Episode
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? FinishedAt { get; set; }
 
+    /// <summary>The video was built with captions burned in.</summary>
+    public bool CaptionsBurned { get; set; }
+
     /// <summary>The last failure was OpenRouter's rate limit (HTTP 429), e.g. the free voice model's daily limit.</summary>
     public bool RateLimited { get; set; }
 
@@ -253,6 +259,9 @@ public sealed class EpisodePanel
 
     /// <summary>The arc beat this panel shows, e.g. "2. He fails the exam", when written from a plan.</summary>
     public string? Beat { get; set; }
+
+    /// <summary>How long the panel is on screen (narration plus a short pause), set when the video or MP3 is built.</summary>
+    public double? Seconds { get; set; }
 
     /// <summary>Which outfit (by name) each character wears in this panel.</summary>
     public Dictionary<string, string> Outfits { get; set; } = [];

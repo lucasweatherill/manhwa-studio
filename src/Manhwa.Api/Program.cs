@@ -391,6 +391,43 @@ projects.MapPost("/{id}/queue/resume", (string id, IServiceProvider sp, Cancella
 projects.MapPost("/{id}/queue/stop", (string id, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.StopQueueAsync(id, ct)));
 
+projects.MapGet("/{id}/episode/{slot:int}/captions.srt", async (string id, int slot, IServiceProvider sp, CancellationToken ct) =>
+{
+    if (sp.GetService<StudioService>() is not { } studio)
+    {
+        return NoKey();
+    }
+    try
+    {
+        var srt = await studio.CaptionsAsync(id, slot, ct);
+        var name = slot == 0 ? "episode.srt" : $"part-{slot:00}.srt";
+        return Results.File(System.Text.Encoding.UTF8.GetBytes(srt), "application/x-subrip", name);
+    }
+    catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
+    {
+        return Results.Problem(ex.Message, statusCode: 400);
+    }
+});
+
+projects.MapGet("/{id}/final/captions.srt", async (string id, IServiceProvider sp, CancellationToken ct) =>
+{
+    if (sp.GetService<StudioService>() is not { } studio)
+    {
+        return NoKey();
+    }
+    try
+    {
+        return Results.File(System.Text.Encoding.UTF8.GetBytes(await studio.FinalCaptionsAsync(id, ct)), "application/x-subrip", "final.srt");
+    }
+    catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
+    {
+        return Results.Problem(ex.Message, statusCode: 400);
+    }
+});
+
+projects.MapPut("/{id}/captions", (string id, CaptionSettings req, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p => p.BurnCaptions = req.Burn, ct)));
+
 projects.MapPost("/{id}/final", (string id, StartFinal req, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.StartFinalAsync(id, req.AudioOnly ?? false, ct)));
 
@@ -513,6 +550,7 @@ internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);
 internal sealed record NewProject(string? Title);
 
 internal sealed record ArcNote(string? Note);
+internal sealed record CaptionSettings(bool Burn);
 internal sealed record NoteStates(Dictionary<string, string>? States);
 internal sealed record FillBeat(int Part, int Beat);
 internal sealed record BibleFacts(List<string>? Facts);

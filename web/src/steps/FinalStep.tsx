@@ -199,8 +199,18 @@ export default function FinalStep({ project, setProject, run }: StepProps) {
               <a className="text-indigo-700 hover:underline" href={projects.file(id, output)} download>
                 Download {f.audioOnly ? 'MP3' : 'video'}
               </a>
+              {' · '}
+              <a className="text-indigo-700 hover:underline" href={projects.finalCaptions(id)} download>
+                Captions (SRT)
+              </a>
               {f.seconds != null && ` · ${clock(f.seconds)}`} · parts {f.parts.join(', ')}
             </p>
+            {!f.audioOnly && (
+              <p className="mt-1 text-xs text-slate-500">
+                To add the captions on YouTube: YouTube Studio, your video, Subtitles, Add language, then Upload file and pick the SRT
+                ("with timing"). The video itself has captions burned in only if its parts were built with that option on (6. Episode tab).
+              </p>
+            )}
           </div>
         )}
       </section>

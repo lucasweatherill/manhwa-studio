@@ -926,7 +926,8 @@ public sealed class StudioService(
                 {
                     var voice = store.FilePath(id, panels[i].AudioFile ?? $"{Prefix(part)}-voice-{i + 1:000}.mp3");
                     var wav = Path.Combine(dir, $"audio{i + 1:000}.wav");
-                    await ffmpeg.PadAudioAsync(voice, await ffmpeg.GetDurationSecondsAsync(voice) + 0.4, wav);
+                    panels[i].Seconds = await ffmpeg.GetDurationSecondsAsync(voice) + 0.4;
+                    await ffmpeg.PadAudioAsync(voice, panels[i].Seconds!.Value, wav);
                     parts.Add(wav);
                 }
                 var joined = Path.Combine(dir, "narration.wav");
@@ -938,6 +939,7 @@ public sealed class StudioService(
                 {
                     e.AudioFile = mp3;
                     e.VideoSeconds = secs;
+                    CopySeconds(panels, e);
                     e.Edited = false;
                     e.Status = "done";
                     e.Progress = "Done";
@@ -993,6 +995,7 @@ public sealed class StudioService(
             {
                 var voiceFile = store.FilePath(id, panels[i].AudioFile ?? $"{Prefix(part)}-voice-{i + 1:000}.mp3");
                 var seconds = await ffmpeg.GetDurationSecondsAsync(voiceFile) + 0.4;
+                panels[i].Seconds = seconds;
                 var clip = Path.Combine(work, $"clip{i + 1:000}.mp4");
                 var wav = Path.Combine(work, $"audio{i + 1:000}.wav");
                 await ffmpeg.StillToClipAsync(store.FilePath(id, panels[i].ImageFile ?? $"{Prefix(part)}-panel-{i + 1:000}.png"), seconds, clip);
@@ -1006,6 +1009,15 @@ public sealed class StudioService(
             var audio = Path.Combine(work, "narration.wav");
             await ffmpeg.ConcatAsync(clips, video);
             await ffmpeg.ConcatAsync(waves, audio);
+            if (p.BurnCaptions)
+            {
+                await Update(id, part, e => e.Progress = "Adding captions to the video", 0);
+                var srt = Path.Combine(work, "captions.srt");
+                await File.WriteAllTextAsync(srt, Captions.ToSrt(CuesFor(panels)));
+                var captioned = Path.Combine(work, "video-captions.mp4");
+                await ffmpeg.BurnCaptionsAsync(video, srt, captioned, work);
+                video = captioned;
+            }
             var output = $"{OutputName(part)}-{Stamp()}.mp4";
             await ffmpeg.MuxAsync(video, audio, store.FilePath(id, output));
             var length = await ffmpeg.GetDurationSecondsAsync(store.FilePath(id, output));
@@ -1014,6 +1026,8 @@ public sealed class StudioService(
             {
                 e.VideoFile = output;
                 e.VideoSeconds = length;
+                e.CaptionsBurned = p.BurnCaptions;
+                CopySeconds(panels, e);
                 e.Edited = false;
                 e.Status = "done";
                 e.Progress = "Done";
@@ -1364,6 +1378,80 @@ public sealed class StudioService(
             x.Final.CostUsd += img.CostUsd;
             x.SpentUsd += img.CostUsd;
         }, ct);
+    }
+
+    // ---------- Captions ----------
+
+    private static void CopySeconds(List<EpisodePanel> from, Episode to)
+    {
+        for (var i = 0; i < from.Count && i < to.Panels.Count; i++)
+        {
+            to.Panels[i].Seconds = from[i].Seconds;
+        }
+    }
+
+    /// <summary>Caption cues for panels whose on-screen time is known; the text is shown while it's spoken.</summary>
+    private static List<Captions.Cue> CuesFor(List<EpisodePanel> panels, double offset = 0)
+    {
+        var lines = new List<(string, double, double)>();
+        var at = offset;
+        foreach (var q in panels)
+        {
+            var seconds = q.Seconds ?? 0;
+            lines.Add((q.Narration, at, Math.Max(0.5, seconds - 0.4)));
+            at += seconds;
+        }
+        return Captions.FromLines(lines);
+    }
+
+    /// <summary>Fills in on-screen times for episodes built before they were recorded, from the narration files.</summary>
+    private async Task<List<EpisodePanel>> TimedPanels(string id, Episode e)
+    {
+        var panels = e.Panels.Select(q => q).ToList();
+        foreach (var q in panels.Where(q => q.Seconds is null))
+        {
+            if (q.AudioFile is { } a && File.Exists(store.FilePath(id, a)))
+            {
+                q.Seconds = await ffmpeg.GetDurationSecondsAsync(store.FilePath(id, a)) + 0.4;
+            }
+        }
+        if (panels.Any(q => q.Seconds is null))
+        {
+            throw new InvalidOperationException("Build the video or MP3 first; captions are timed from the recorded narration.");
+        }
+        return panels;
+    }
+
+    /// <summary>SRT captions for an episode (0 = test/full, otherwise the part).</summary>
+    public async Task<string> CaptionsAsync(string id, int slot, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var e = GetEpisode(p, slot) ?? throw new InvalidOperationException("Make the episode first.");
+        if (e.Status != "done")
+        {
+            throw new InvalidOperationException("Captions are ready once the episode is finished.");
+        }
+        return Captions.ToSrt(CuesFor(await TimedPanels(id, e)));
+    }
+
+    /// <summary>SRT captions for the final video: each part's captions moved to where its chapter starts.</summary>
+    public async Task<string> FinalCaptionsAsync(string id, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var f = p.Final;
+        if (f is not { Status: "done" } || f.Chapters.Count != f.Parts.Count)
+        {
+            throw new InvalidOperationException("Build the final video first.");
+        }
+        var cues = new List<Captions.Cue>();
+        for (var k = 0; k < f.Parts.Count; k++)
+        {
+            if (p.PartEpisodes.TryGetValue(f.Parts[k], out var e))
+            {
+                cues.AddRange(CuesFor(await TimedPanels(id, e), f.Chapters[k].Seconds));
+            }
+        }
+        return Captions.ToSrt(cues);
     }
 
     // ---------- Making every part in a queue ----------

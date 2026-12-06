@@ -106,6 +106,7 @@ export type Episode = {
   finishedAt: string | null
   isRunning: boolean
   edited: boolean
+  captionsBurned: boolean
 }
 export type ReviewNote = {
   id: string
@@ -167,6 +168,7 @@ export type Project = {
   bible: Record<string, string[]>
   queue: PartQueue | null
   review: ArcReview | null
+  burnCaptions: boolean
   styles: StyleOption[]
   chosenStyle: number | null
   characters: Character[]
@@ -237,5 +239,8 @@ export const projects = {
   drawThumbnail: (id: string) => post<Project>(`${P(id)}/final/thumbnail`),
   restoreArc: (id: string, index: number) => post<Project>(`${P(id)}/arc/restore`, { index }),
   fitArc: (id: string) => post<Project>(`${P(id)}/arc/fit`),
+  captions: (id: string, slot: number) => `${P(id)}/episode/${slot}/captions.srt`,
+  finalCaptions: (id: string) => `${P(id)}/final/captions.srt`,
+  setBurnCaptions: (id: string, burn: boolean) => put<Project>(`${P(id)}/captions`, { burn }),
   file: (id: string, name: string) => `${P(id)}/files/${encodeURIComponent(name)}`,
 }
