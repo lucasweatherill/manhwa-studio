@@ -117,6 +117,17 @@ public sealed class Ffmpeg
             outFile,
         ]);
 
+    /// <summary>Encodes narration to an MP3 for listening, loudness-normalised to -14 LUFS.</summary>
+    public Task EncodeMp3Async(string audio, string outFile) =>
+        RunAsync(_ffmpeg,
+        [
+            "-y", "-hide_banner", "-loglevel", "error",
+            "-i", audio,
+            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+            "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100",
+            outFile,
+        ]);
+
     private static async Task<string> RunAsync(string exe, IEnumerable<string> args)
     {
         var psi = new ProcessStartInfo(exe)

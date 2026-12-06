@@ -172,7 +172,7 @@ public sealed class StudioService(
 
     public bool IsRunning(string id) => _episodes.TryGetValue(id, out var t) && !t.IsCompleted;
 
-    public async Task<Project> StartEpisodeAsync(string id, string mode, CancellationToken ct = default)
+    public async Task<Project> StartEpisodeAsync(string id, string mode, bool audioOnly = false, CancellationToken ct = default)
     {
         if (IsRunning(id))
         {
@@ -180,7 +180,7 @@ public sealed class StudioService(
         }
         var p = await Load(id, ct);
         RequirePremise(p);
-        if (p.Style is null)
+        if (p.Style is null && !audioOnly)
         {
             throw new InvalidOperationException("Choose an art style first.");
         }
@@ -188,20 +188,38 @@ public sealed class StudioService(
         var updated = await store.UpdateAsync(id, x => x.Episode = new Episode
         {
             Mode = mode == "full" ? "full" : "test",
+            AudioOnly = audioOnly,
             Status = "story",
             Progress = "Writing the story",
             PanelCount = panelCount,
         }, ct);
-        _episodes[id] = Task.Run(() => RunEpisodeAsync(id, panelCount));
+        _episodes[id] = Task.Run(() => RunEpisodeAsync(id, panelCount, audioOnly));
         return updated;
     }
 
-    private async Task RunEpisodeAsync(string id, int panelCount)
+    private async Task RecordNarrationAsync(string id, List<EpisodePanel> panels)
+    {
+        var voiceSettings = settings.Load();
+        for (var i = 0; i < panels.Count; i++)
+        {
+            var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, panels[i].Narration, voiceSettings.Voice));
+            var file = $"ep-voice-{i + 1:000}.mp3";
+            await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes);
+            var n = i + 1;
+            await Update(id, e =>
+            {
+                e.Panels[n - 1].AudioFile = file;
+                e.Progress = $"Recording narration {n}/{panels.Count}";
+            }, speech.CostUsd ?? 0);
+        }
+    }
+
+    private async Task RunEpisodeAsync(string id, int panelCount, bool audioOnly)
     {
         try
         {
             var p = await Load(id, default);
-            var style = p.Style!;
+            var style = p.Style;
 
             // 1. Story
             var system =
@@ -211,7 +229,7 @@ public sealed class StudioService(
                 $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. " +
                 "characters: names of the defined characters visible in the panel (max 4, can be empty). " +
                 "image_prompt: what is visible in the panel (setting, action, expressions, camera), in English, no dialogue, no text. " +
-                $"narration: {Math.Max(8, p.WordsPerPanel - 3)} to {p.WordsPerPanel + 3} words of {p.NarrationStyle.ToLowerInvariant()} narration " +
+                $"narration: {Math.Max(8, p.WordsPerPanel - 3)} to {p.WordsPerPanel + 3} words of narration in this style: {Prompts.Narration(p.NarrationStyle)} " +
                 "in present tense, written to be read aloud. " + Prompts.ContentRules;
             var cast = p.Characters.Count == 0
                 ? "No predefined characters."
@@ -235,9 +253,42 @@ public sealed class StudioService(
                 e.Title = Str(json["title"]) ?? p.Title;
                 e.Panels = panels;
                 e.PanelCount = panels.Count;
-                e.Status = "images";
-                e.Progress = $"Drawing panels 0/{panels.Count}";
+                e.Status = audioOnly ? "voice" : "images";
+                e.Progress = audioOnly ? $"Recording narration 0/{panels.Count}" : $"Drawing panels 0/{panels.Count}";
             }, storyCost);
+
+            if (audioOnly)
+            {
+                await RecordNarrationAsync(id, panels);
+                await Update(id, e => { e.Status = "video"; e.Progress = "Joining the narration"; }, 0);
+                var dir = Directory.CreateDirectory(Path.Combine(store.Folder(id), "work")).FullName;
+                var parts = new List<string>();
+                for (var i = 0; i < panels.Count; i++)
+                {
+                    var voice = store.FilePath(id, $"ep-voice-{i + 1:000}.mp3");
+                    var wav = Path.Combine(dir, $"audio{i + 1:000}.wav");
+                    await ffmpeg.PadAudioAsync(voice, await ffmpeg.GetDurationSecondsAsync(voice) + 0.4, wav);
+                    parts.Add(wav);
+                }
+                var joined = Path.Combine(dir, "narration.wav");
+                await ffmpeg.ConcatAsync(parts, joined);
+                var mp3 = $"episode-{Stamp()}.mp3";
+                await ffmpeg.EncodeMp3Async(joined, store.FilePath(id, mp3));
+                var secs = await ffmpeg.GetDurationSecondsAsync(store.FilePath(id, mp3));
+                await Update(id, e =>
+                {
+                    e.AudioFile = mp3;
+                    e.VideoSeconds = secs;
+                    e.Status = "done";
+                    e.Progress = "Done";
+                    e.FinishedAt = DateTimeOffset.UtcNow;
+                }, 0);
+                return;
+            }
+            if (style is null)
+            {
+                throw new InvalidOperationException("Choose an art style first.");
+            }
 
             // 2. Panels: up to 3 at a time. Style sample + portraits of the characters in the panel as references.
             var styleRef = style.SampleFile is { } s ? await DataUrl(id, s, default) : null;
@@ -287,20 +338,8 @@ public sealed class StudioService(
             }));
 
             // 3. Narration, one line per panel, in the voice chosen on the Voices page.
-            var voiceSettings = settings.Load();
             await Update(id, e => { e.Status = "voice"; e.Progress = $"Recording narration 0/{panels.Count}"; }, 0);
-            for (var i = 0; i < panels.Count; i++)
-            {
-                var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, panels[i].Narration, voiceSettings.Voice));
-                var file = $"ep-voice-{i + 1:000}.mp3";
-                await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes);
-                var n = i + 1;
-                await Update(id, e =>
-                {
-                    e.Panels[n - 1].AudioFile = file;
-                    e.Progress = $"Recording narration {n}/{panels.Count}";
-                }, speech.CostUsd ?? 0);
-            }
+            await RecordNarrationAsync(id, panels);
 
             // 4. Video
             await Update(id, e => { e.Status = "video"; e.Progress = "Rendering the 1080p video"; }, 0);

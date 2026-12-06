@@ -68,6 +68,8 @@ export type EpisodePanel = {
 }
 export type Episode = {
   mode: 'test' | 'full'
+  audioOnly: boolean
+  audioFile: string | null
   status: 'queued' | 'story' | 'images' | 'voice' | 'video' | 'done' | 'failed'
   progress: string
   error: string | null
@@ -120,6 +122,7 @@ export const projects = {
   drawPortrait: (id: string, cid: string) => post<Project>(`${P(id)}/characters/${cid}/portrait`),
   approvePortrait: (id: string, cid: string, approved: boolean) =>
     put<Project>(`${P(id)}/characters/${cid}/approve`, { approved }),
-  startEpisode: (id: string, mode: 'test' | 'full') => post<Project>(`${P(id)}/episode`, { mode }),
+  startEpisode: (id: string, mode: 'test' | 'full', audioOnly = false) =>
+    post<Project>(`${P(id)}/episode`, { mode, audioOnly }),
   file: (id: string, name: string) => `${P(id)}/files/${encodeURIComponent(name)}`,
 }

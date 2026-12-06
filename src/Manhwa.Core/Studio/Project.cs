@@ -78,6 +78,9 @@ public sealed class Episode
     /// <summary>"test" (5 panels) or "full".</summary>
     public string Mode { get; set; } = "test";
 
+    /// <summary>Narration only: no panel images or video, one MP3 to listen to.</summary>
+    public bool AudioOnly { get; set; }
+
     /// <summary>queued, story, images, voice, video, done, failed.</summary>
     public string Status { get; set; } = "queued";
 
@@ -88,6 +91,7 @@ public sealed class Episode
     public List<EpisodePanel> Panels { get; set; } = [];
     public string? VideoFile { get; set; }
     public double? VideoSeconds { get; set; }
+    public string? AudioFile { get; set; }
     public decimal CostUsd { get; set; }
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? FinishedAt { get; set; }
