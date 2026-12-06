@@ -10,11 +10,13 @@ const paceColour: Record<string, string> = {
 }
 
 /** What the pace setting asks the writer for. */
-const paceHelp: Record<string, string> = {
-  fast: 'Fast pace: lots happens in few panels. Action, big reveals, cliffhangers; short punchy narration.',
-  medium: 'Medium pace: steady plot movement with some room for reactions and character moments.',
-  slow: 'Slow pace: fewer events per panel. Builds atmosphere, emotion, training or relationships; lets tension simmer.',
-}
+const paces = [
+  { key: 'fast', label: 'Fast', about: 'Lots happens in few panels: action, big reveals, cliffhangers, short punchy narration.' },
+  { key: 'medium', label: 'Medium', about: 'Steady plot movement, with room for reactions and character moments.' },
+  { key: 'slow', label: 'Slow', about: 'Fewer events per panel: builds atmosphere, emotion, training or relationships, and lets tension simmer.' },
+]
+const paceHelp: Record<string, string> = Object.fromEntries(paces.map((p) => [p.key, `${p.label} pace: ${p.about}`]))
+const paceBorder: Record<string, string> = { fast: 'border-l-rose-500', medium: 'border-l-amber-400', slow: 'border-l-sky-400' }
 
 /** The story plan from the planning model, shown first on the Episode tab and editable before anything is written. */
 export default function ArcEditor({ project, setProject, run }: StepProps) {
@@ -86,8 +88,19 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
           </div>
           <p className={`mb-4 text-xs ${total === target ? 'text-slate-500' : 'text-amber-700'}`}>
             {total} panels, about {mins(total).toFixed(1)} minutes
-            {total !== target && ` (your target is ${target} panels / ${project.targetMinutes} min)`} · bar colours show story pace: red = fast, amber = medium, blue = slow · planned for {usd(arc.costUsd)}
+            {total !== target && ` (your target is ${target} panels / ${project.targetMinutes} min)`} · planned for {usd(arc.costUsd)}
           </p>
+          <div className="mb-4 grid gap-2 sm:grid-cols-3">
+            {paces.map((p) => (
+              <div key={p.key} className="flex gap-3 rounded-lg border border-slate-200 p-3">
+                <span className={`mt-0.5 h-5 w-5 shrink-0 rounded ${paceColour[p.key]}`} />
+                <div>
+                  <p className="text-sm font-semibold">{p.label} pace</p>
+                  <p className="text-sm text-slate-600">{p.about}</p>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -103,7 +116,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
           {arc.parts.map((p, i) => {
             const start = arc.parts.slice(0, i).reduce((n, x) => n + Number(x.panels), 0)
             return (
-              <article key={i} className="rounded-lg border border-slate-200 p-3">
+              <article key={i} className={`rounded-lg border border-l-8 border-slate-200 p-3 ${paceBorder[p.pace] ?? ''}`}>
                 <div className="mb-2 grid items-end gap-2 sm:grid-cols-[auto_1fr_150px_110px]">
                   <span className="pb-2 text-sm font-semibold text-slate-500">Part {i + 1}</span>
                   <Field label="Part title">
@@ -131,7 +144,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                     />
                   </Field>
                 </div>
-                <p className="mb-1 text-xs text-slate-500">{paceHelp[p.pace]}</p>
+                <p className="mb-1 text-sm text-slate-700">{paceHelp[p.pace]}</p>
                 <p className="mb-2 text-xs text-slate-500">
                   Panels {start + 1} to {start + Number(p.panels)} · about {mins(start).toFixed(1)} to{' '}
                   {mins(start + Number(p.panels)).toFixed(1)} min
