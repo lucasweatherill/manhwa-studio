@@ -22,6 +22,16 @@ if (string.IsNullOrWhiteSpace(apiKey))
 }
 
 var settings = Settings.FromEnvironment();
+
+// Voice picker:  dotnet run --project src/Manhwa.Spike -- voices [max voices]
+if (args.Length > 0 && args[0].Equals("voices", StringComparison.OrdinalIgnoreCase))
+{
+    var max = args.Length > 1 && int.TryParse(args[1], out var m) ? m : 12;
+    var voicesDir = Path.GetFullPath(Path.Combine("out", "voices-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)));
+    using var voiceClient = new OpenRouterClient(apiKey);
+    return await VoiceSamples.RunAsync(voiceClient, settings.VoiceModel, voicesDir, max);
+}
+
 var outDir = Path.GetFullPath(args.Length > 0 && !string.IsNullOrWhiteSpace(args[0])
     ? args[0]
     : Path.Combine("out", DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)));

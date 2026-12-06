@@ -42,6 +42,20 @@ Expected spend is about $0.35 to $0.45.
    dotnet run --project src/Manhwa.Spike -- out/test1 "A street fighter in 1990s Seoul discovers she can see 3 seconds into the future"
    ```
 
+### Pick a voice
+
+```powershell
+dotnet run --project src/Manhwa.Spike -- voices
+```
+
+This lists the Fish Audio S3 Pro voices OpenRouter offers and records the same 8-second line in up to 12 of them (pass a number after `voices` to change that). Open `out/voices-<date-time>/index.html` to listen side by side, then use the id of the one you like:
+
+```powershell
+$env:VOICE = "<voice id>"
+```
+
+Free models allow 20 requests a minute and 50 a day until your account has bought $10 of credits, so keep the sample count modest.
+
 ### Settings
 
 Every setting can be overridden with an environment variable:
