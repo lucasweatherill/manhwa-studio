@@ -133,6 +133,11 @@ public sealed class StudioService(
     public async Task<Project> DrawPortraitAsync(string id, string characterId, CancellationToken ct = default)
     {
         var p = await Load(id, ct);
+        if (p.Style is { SampleFile: null } && p.ChosenStyle is { } chosen)
+        {
+            // The style sample is the visual reference for every portrait; draw it first if it's missing.
+            p = await DrawStyleSampleAsync(id, chosen, ct);
+        }
         var style = p.Style ?? throw new InvalidOperationException("Choose an art style first.");
         var c = p.Characters.FirstOrDefault(x => x.Id == characterId) ?? throw new KeyNotFoundException("No such character.");
         decimal cost = 0;

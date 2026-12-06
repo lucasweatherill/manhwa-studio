@@ -100,6 +100,8 @@ public sealed class OpenRouterClient : IDisposable
             ["quality"] = quality,
             ["output_format"] = "png",
             ["response_format"] = "b64_json",
+            // A fresh seed every call, so a redraw gives a new picture instead of the same one again.
+            ["seed"] = Random.Shared.Next(1, int.MaxValue),
         };
         if (referenceDataUrls is { Count: > 0 })
         {
@@ -123,6 +125,12 @@ public sealed class OpenRouterClient : IDisposable
         {
             Console.WriteLine("  (API rejected output_format; retrying without it)");
             body.Remove("output_format");
+            (status, text) = await PostAsync("images", body, ct);
+        }
+        if (status == 400 && text.Contains("seed", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("  (API rejected seed; retrying without it)");
+            body.Remove("seed");
             (status, text) = await PostAsync("images", body, ct);
         }
         if (status is < 200 or > 299)
