@@ -218,6 +218,12 @@ projects.MapPut("/{id}/characters", (string id, List<Character> incoming, Projec
                 c.PortraitApproved = old.PortraitApproved;
                 c.PoseSheetFile = old.PoseSheetFile;
                 c.OutfitSheetFile = old.OutfitSheetFile;
+                foreach (var st in c.Stages)
+                {
+                    var before = old.Stages.FirstOrDefault(o => o.Id == st.Id);
+                    // A stage keeps its picture only while its description is unchanged.
+                    st.PortraitFile = before is not null && before.Changes == st.Changes ? before.PortraitFile : null;
+                }
             }
             else
             {
@@ -225,6 +231,7 @@ projects.MapPut("/{id}/characters", (string id, List<Character> incoming, Projec
                 c.PortraitApproved = false;
                 c.PoseSheetFile = null;
                 c.OutfitSheetFile = null;
+                c.Stages.ForEach(st => st.PortraitFile = null);
             }
             c.HeightCm = Math.Clamp(c.HeightCm, 120, 230);
             c.Age = Math.Clamp(c.Age, 5, 120);
@@ -243,6 +250,27 @@ projects.MapPost("/{id}/characters/{cid}/outfits/suggest", (string id, string ci
 
 projects.MapPost("/{id}/characters/{cid}/sheet/{page}", (string id, string cid, string page, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.DrawSheetAsync(id, cid, page, ct)));
+
+projects.MapPost("/{id}/characters/{cid}/stages/{sid}/portrait", (string id, string cid, string sid, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.DrawStagePortraitAsync(id, cid, sid, ct)));
+
+projects.MapPost("/{id}/arc/plan", (string id, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.PlanArcAsync(id, ct)));
+
+projects.MapPut("/{id}/arc", (string id, StoryArc arc, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        if (p.Arc is { } old)
+        {
+            arc.CostUsd = old.CostUsd;
+            arc.CreatedAt = old.CreatedAt;
+        }
+        arc.Parts.ForEach(x => x.Panels = Math.Clamp(x.Panels, 1, 500));
+        p.Arc = arc;
+    }, ct)));
+
+projects.MapDelete("/{id}/arc", (string id, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p => p.Arc = null, ct)));
 
 projects.MapPut("/{id}/characters/{cid}/approve", (string id, string cid, Approve req, ProjectStore store, CancellationToken ct) => Handle(async () =>
     await store.UpdateAsync(id, p =>

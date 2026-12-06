@@ -7,7 +7,7 @@ const MAX = 10
 const options = {
   role: ['Main character', 'Love interest', 'Rival', 'Villain', 'Mentor', 'Sidekick', 'Family member'],
   sex: ['Male', 'Female'],
-  race: ['East Asian', 'South Asian', 'Southeast Asian', 'White', 'Black', 'Latino', 'Middle Eastern', 'Mixed', 'Elf', 'Demon', 'Android'],
+  race: ['Korean', 'Japanese', 'Chinese', 'East Asian', 'Southeast Asian', 'South Asian', 'Caucasian', 'Black', 'Latino', 'Middle Eastern', 'Pacific Islander', 'Mixed', 'Elf', 'Demon', 'Android'],
   hair: ['Black', 'Dark brown', 'Brown', 'Blonde', 'Platinum', 'Red', 'Auburn', 'Silver', 'White', 'Blue', 'Pink', 'Purple', 'Green'],
   eyes: ['Brown', 'Dark brown', 'Black', 'Blue', 'Green', 'Grey', 'Hazel', 'Amber', 'Red', 'Gold', 'Violet'],
   body: ['Slim', 'Athletic', 'Muscular', 'Average', 'Curvy', 'Stocky', 'Heavy-set', 'Petite'],
@@ -36,6 +36,7 @@ const newCharacter = (n: number): Character => ({
   outfits: [],
   poseSheetFile: null,
   outfitSheetFile: null,
+  stages: [],
 })
 
 export default function CharactersStep({ project, setProject, run }: StepProps) {
@@ -328,6 +329,73 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
                     </div>
                   ))}
                 </div>
+
+                <h4 className="mb-1 mt-6 font-semibold">Development over the story</h4>
+                <p className="mb-3 text-xs text-slate-500">
+                  How {c.name || 'this character'} looks later on, e.g. leaner and plain at first, muscular and striking after
+                  training. Planning the story arc fills these in. Panels from that part of the story on use the new look.
+                </p>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {c.stages.map((st, k) => {
+                    const setStage = (patch: Partial<typeof st>) =>
+                      edit(i, { stages: c.stages.map((x, n) => (n === k ? { ...x, ...patch } : x)) })
+                    return (
+                      <div key={st.id} className="rounded-lg border border-slate-200 p-3">
+                        <div className="mb-2 flex aspect-[3/4] items-center justify-center overflow-hidden rounded-md bg-slate-100">
+                          {st.portraitFile ? (
+                            <img src={projects.file(id, st.portraitFile)} alt={st.label} className="h-full w-full object-cover" />
+                          ) : (
+                            <span className="text-xs text-slate-400">Not drawn yet</span>
+                          )}
+                        </div>
+                        <div className="mb-2 grid grid-cols-[1fr_90px] gap-2">
+                          <input className={inputClass} value={st.label} placeholder="Label, e.g. After awakening" onChange={(e) => setStage({ label: e.target.value })} />
+                          <input
+                            type="number"
+                            min={1}
+                            className={inputClass}
+                            title="From story part"
+                            value={st.fromPart}
+                            onChange={(e) => setStage({ fromPart: Number(e.target.value) || 1 })}
+                          />
+                        </div>
+                        <textarea
+                          className={`${inputClass} mb-2 h-20`}
+                          value={st.changes}
+                          placeholder="What changes: body, face, hair, aura..."
+                          onChange={(e) => setStage({ changes: e.target.value })}
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            variant={st.portraitFile ? 'secondary' : 'primary'}
+                            busy={busy === `stage-${st.id}`}
+                            disabled={busy !== null || !st.changes.trim()}
+                            onClick={() => charAction(`stage-${st.id}`, () => projects.drawStage(id, c.id, st.id))}
+                          >
+                            {st.portraitFile ? 'Redraw' : 'Draw this look'} ($0.0075)
+                          </Button>
+                          <Button variant="ghost" onClick={() => edit(i, { stages: c.stages.filter((_, n) => n !== k) })}>
+                            Remove
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                <Button
+                  className="mt-3"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    edit(i, {
+                      stages: [
+                        ...c.stages,
+                        { id: Math.random().toString(16).slice(2, 8), label: '', fromPart: 2, changes: '', portraitFile: null },
+                      ],
+                    })
+                  }
+                >
+                  Add a later look
+                </Button>
               </div>
             )}
           </article>

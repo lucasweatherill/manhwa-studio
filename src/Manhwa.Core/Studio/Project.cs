@@ -16,6 +16,9 @@ public sealed class Project
     /// <summary>A scene from the story, drawn in every style sample so samples differ only in style.</summary>
     public string? KeyScene { get; set; }
 
+    /// <summary>The story plan from the planning model, editable before any episode is written.</summary>
+    public StoryArc? Arc { get; set; }
+
     public List<StyleOption> Styles { get; set; } = [];
     public int? ChosenStyle { get; set; }
     public List<Character> Characters { get; set; } = [];
@@ -65,6 +68,13 @@ public sealed class Character
     /// <summary>Character sheet page 2: the same character full body in each outfit, left to right.</summary>
     public string? OutfitSheetFile { get; set; }
 
+    /// <summary>How the character's look changes over the story, in story order.</summary>
+    public List<CharacterStage> Stages { get; set; } = [];
+
+    /// <summary>The latest stage reached by a story part (1-based), or null for the starting look.</summary>
+    public CharacterStage? StageAt(int part) =>
+        Stages.Where(s => s.FromPart <= part && !string.IsNullOrWhiteSpace(s.Changes)).MaxBy(s => s.FromPart);
+
     /// <summary>All outfits, everyday first.</summary>
     [JsonIgnore]
     public IReadOnlyList<OutfitOption> AllOutfits =>
@@ -96,6 +106,53 @@ public sealed class Character
         $"{HairColour.ToLowerInvariant()} hair, {EyeColour.ToLowerInvariant()} eyes" +
         (string.IsNullOrWhiteSpace(Traits) ? "" : $", {Traits.Trim()}") +
         (string.IsNullOrWhiteSpace(outfit) ? "" : $", wearing {outfit.Trim()}");
+}
+
+public sealed class StoryArc
+{
+    public string Logline { get; set; } = "";
+
+    /// <summary>How the story is paced overall: where it is fast or slow, where the big beats land.</summary>
+    public string Pacing { get; set; } = "";
+
+    public List<ArcPart> Parts { get; set; } = [];
+    public string Ending { get; set; } = "";
+    public int PlannedForPanels { get; set; }
+    public decimal CostUsd { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class ArcPart
+{
+    public string Title { get; set; } = "";
+
+    /// <summary>fast, medium or slow.</summary>
+    public string Pace { get; set; } = "medium";
+
+    /// <summary>Panels this part gets; the parts add up to the full episode.</summary>
+    public int Panels { get; set; }
+
+    public string Summary { get; set; } = "";
+
+    /// <summary>Key beats, one per line.</summary>
+    public string Beats { get; set; } = "";
+
+    /// <summary>The hook or cliffhanger this part ends on.</summary>
+    public string EndsOn { get; set; } = "";
+}
+
+public sealed class CharacterStage
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("n")[..6];
+    public string Label { get; set; } = "";
+
+    /// <summary>The story part (1-based) from which this look applies.</summary>
+    public int FromPart { get; set; } = 2;
+
+    /// <summary>Visible, lasting changes: body, face, hair, clothing, aura.</summary>
+    public string Changes { get; set; } = "";
+
+    public string? PortraitFile { get; set; }
 }
 
 public sealed class OutfitOption
@@ -138,6 +195,9 @@ public sealed class EpisodePanel
     public string Narration { get; set; } = "";
     public string? ImageFile { get; set; }
     public string? AudioFile { get; set; }
+
+    /// <summary>The story part (1-based) the panel belongs to; 0 when written without a plan.</summary>
+    public int Part { get; set; }
 
     /// <summary>Which outfit (by name) each character wears in this panel.</summary>
     public Dictionary<string, string> Outfits { get; set; } = [];

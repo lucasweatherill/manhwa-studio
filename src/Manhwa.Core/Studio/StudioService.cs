@@ -8,6 +8,7 @@ namespace Manhwa.Core.Studio;
 public sealed record StudioModels(
     string StoryModel = "z-ai/glm-5.3",
     string StoryReasoningEffort = "low",
+    string PlanModel = "anthropic/claude-opus-5.5",
     string ImageModel = "black-forest-labs/flux-3-1-image");
 
 /// <summary>All generation steps: style samples, cast, portraits, and the episode pipeline.</summary>
@@ -279,6 +280,150 @@ public sealed class StudioService(
         }, ct);
     }
 
+    /// <summary>Draws how a character looks at a later stage of the story, from their accepted portrait.</summary>
+    public async Task<Project> DrawStagePortraitAsync(string id, string characterId, string stageId, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var style = p.Style ?? throw new InvalidOperationException("Choose an art style first.");
+        var c = p.Characters.FirstOrDefault(x => x.Id == characterId) ?? throw new KeyNotFoundException("No such character.");
+        var stage = c.Stages.FirstOrDefault(x => x.Id == stageId) ?? throw new KeyNotFoundException("No such stage.");
+        if (c.PortraitFile is null)
+        {
+            throw new InvalidOperationException("Draw and accept the starting portrait first.");
+        }
+        var refs = new List<string> { await DataUrl(id, c.PortraitFile, ct) };
+        if (style.SampleFile is { } sample)
+        {
+            refs.Add(await DataUrl(id, sample, ct));
+        }
+        var prompt =
+            $"{style.Prompt}. Character reference portrait of {c.Describe()}, later in the story: {stage.Changes}. " +
+            "Clearly the same person as the first reference image (same face shape, eye colour and identity), with these changes " +
+            "shown clearly. Upper body, facing the viewer, neutral expression, plain light grey background, in the art style of " +
+            $"the second reference image. {Prompts.ImageGuard}";
+        var img = await client.ImageAsync(models.ImageModel, prompt, "3:4", "1K", "low", refs, ct);
+        var file = $"stage-{c.Id}-{stage.Id}-{Stamp()}.png";
+        await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
+        return await store.UpdateAsync(id, x =>
+        {
+            if (x.Characters.FirstOrDefault(y => y.Id == characterId)?.Stages.FirstOrDefault(y => y.Id == stageId) is { } target)
+            {
+                target.PortraitFile = file;
+            }
+            x.SpentUsd += img.CostUsd;
+        }, ct);
+    }
+
+    // ---------- Story arc ----------
+
+    /// <summary>Asks the planning model (Opus) for the whole story's arc, paced to fill the target length.</summary>
+    public async Task<Project> PlanArcAsync(string id, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        RequirePremise(p);
+        var total = p.FullPanelCount;
+        var words = p.TargetMinutes * 150;
+        var parts = Math.Clamp((int)Math.Round(total / 18.0), 3, 8);
+        var system =
+            "You are the head writer of a manhwa recap YouTube channel, planning one complete story before it is written. " +
+            "Reply with one JSON object only, no markdown: {\"logline\": string, \"pacing\": string, \"parts\": [{\"title\": string, " +
+            "\"pace\": \"fast\"|\"medium\"|\"slow\", \"panels\": number, \"summary\": string, \"beats\": [string], \"ends_on\": string}], " +
+            "\"ending\": string, \"character_changes\": [{\"character\": string, \"from_part\": number, \"label\": string, \"changes\": string}]}. " +
+            $"The story is narrated over about {p.TargetMinutes} minutes (~{words:N0} words) as {total} panels of about {p.WordsPerPanel} words each. " +
+            $"Split it into {parts} broad arcs (parts) whose panels add up to exactly {total}. Size each part to what it has to carry: " +
+            "do not rush big turns or pad quiet ones. " +
+            "pacing: 3 to 5 sentences on the overall rhythm: how fast the opening hook lands (within the first 3 panels), where the story " +
+            "slows to build character or tension, where it accelerates, where the midpoint twist and the climax sit (as rough panel numbers), " +
+            "and how breathing room is kept between big moments so a viewer stays for the full length. " +
+            "summary: 2 to 4 sentences on what happens and how the main character changes in that part. " +
+            "beats: 3 to 7 concrete story beats in order. ends_on: the hook or cliffhanger that carries the viewer into the next part. " +
+            "ending: how the story resolves, or the cliffhanger it ends on if it's meant to continue. " +
+            "character_changes: lasting visible changes to a main character's look as the story develops, e.g. a lean, plain boy " +
+            "who becomes muscular and striking after training or awakening, a new scar, cut or dyed hair, aging, a transformation. " +
+            "from_part: the part (1-based) from which the new look applies. label: 2 to 4 words. changes: one visual phrase " +
+            "describing only what is different from their starting look (body, face, hair, posture, aura, signature clothing). " +
+            "Only include real, lasting changes the story needs; an empty list is fine. " +
+            "Use the defined characters, and their names, where they fit. " + Prompts.ContentRules;
+        var cast = p.Characters.Count == 0
+            ? "None yet; invent what the story needs."
+            : string.Join("\n", p.Characters.Select(c => $"- {c.Describe(null)} (role: {c.Role})"));
+        var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nNarration style: {Prompts.Narration(p.NarrationStyle)}\n" +
+                   $"Premise: {p.Premise}\nMain characters:\n{cast}";
+        var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel);
+
+        var arc = new StoryArc
+        {
+            Logline = Str(json["logline"]) ?? "",
+            Pacing = Str(json["pacing"]) ?? "",
+            Ending = Str(json["ending"]) ?? "",
+            PlannedForPanels = total,
+            CostUsd = cost,
+            Parts = (json["parts"] as JsonArray ?? []).Select(n => new ArcPart
+            {
+                Title = Str(n?["title"]) ?? "",
+                Pace = Str(n?["pace"]) ?? "medium",
+                Panels = int.TryParse(n?["panels"]?.ToString(), out var k) ? Math.Max(1, k) : 1,
+                Summary = Str(n?["summary"]) ?? "",
+                Beats = string.Join("\n", (n?["beats"] as JsonArray ?? []).Select(Str).OfType<string>()),
+                EndsOn = Str(n?["ends_on"]) ?? "",
+            }).ToList(),
+        };
+        if (arc.Parts.Count == 0)
+        {
+            throw new InvalidOperationException("The planning model returned no story parts. Try again.");
+        }
+        FitPanels(arc.Parts, total);
+        var changes = (json["character_changes"] as JsonArray ?? [])
+            .Select(n => (Name: Str(n?["character"]) ?? "", Stage: new CharacterStage
+            {
+                FromPart = int.TryParse(n?["from_part"]?.ToString(), out var f) ? Math.Clamp(f, 1, arc.Parts.Count) : 2,
+                Label = Str(n?["label"]) ?? "New look",
+                Changes = Str(n?["changes"]) ?? "",
+            }))
+            .Where(x => x.Name.Length > 0 && x.Stage.Changes.Length > 0)
+            .ToList();
+        return await store.UpdateAsync(id, x =>
+        {
+            x.Arc = arc;
+            foreach (var c in x.Characters)
+            {
+                var mine = changes
+                    .Where(ch => ch.Name.Contains(c.Name, StringComparison.OrdinalIgnoreCase) ||
+                                 c.Name.Contains(ch.Name, StringComparison.OrdinalIgnoreCase))
+                    .Select(ch => ch.Stage)
+                    .OrderBy(st => st.FromPart)
+                    .ToList();
+                // Keep a stage's picture if the new plan describes the same change.
+                foreach (var st in mine)
+                {
+                    st.PortraitFile = c.Stages.FirstOrDefault(o => o.Changes == st.Changes)?.PortraitFile;
+                }
+                c.Stages = mine;
+            }
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
+    /// <summary>Scales the parts' panel counts so they add up to the total, keeping their proportions.</summary>
+    public static void FitPanels(List<ArcPart> parts, int total)
+    {
+        var sum = parts.Sum(x => Math.Max(1, x.Panels));
+        if (sum == total || parts.Count == 0)
+        {
+            return;
+        }
+        var left = total;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var share = i == parts.Count - 1
+                ? left
+                : Math.Max(1, (int)Math.Round(Math.Max(1, parts[i].Panels) * (double)total / sum));
+            share = Math.Min(share, left - (parts.Count - 1 - i));
+            parts[i].Panels = Math.Max(1, share);
+            left -= parts[i].Panels;
+        }
+    }
+
     // ---------- Episode ----------
 
     public bool IsRunning(string id) => _episodes.TryGetValue(id, out var t) && !t.IsCompleted;
@@ -351,32 +496,34 @@ public sealed class StudioService(
                     $"- {c.Describe(null)} (role: {c.Role}). Outfits: " +
                     string.Join("; ", c.AllOutfits.Select(o => $"\"{o.Name}\" = {o.Description}"))));
             var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nPremise: {p.Premise}\nMain characters:\n{cast}";
-            var (json, storyCost) = await ChatJsonAsync(system, user, default);
-
-            var panels = (json["panels"] as JsonArray ?? []).Select(n => new EpisodePanel
+            List<EpisodePanel> panels;
+            decimal storyCost;
+            string? title;
+            if (p.Arc is { Parts.Count: > 0 } arc)
             {
-                Shot = Str(n?["shot"]) ?? "medium",
-                Characters = (n?["characters"] as JsonArray ?? []).Select(Str).OfType<string>().ToList(),
-                ImagePrompt = Str(n?["image_prompt"]) ?? "",
-                Narration = Str(n?["narration"]) ?? "",
-                Outfits = (n?["outfits"] as JsonObject ?? [])
-                    .Select(kv => (kv.Key, Value: Str(kv.Value)))
-                    .Where(kv => kv.Value is not null)
-                    .ToDictionary(kv => kv.Key, kv => kv.Value!, StringComparer.OrdinalIgnoreCase),
-            }).Where(x => x.Narration.Length > 0).ToList();
+                (panels, storyCost) = await WriteFromArcAsync(id, p, arc, system, user, panelCount);
+                title = p.Title;
+            }
+            else
+            {
+                var (json, cost) = await ChatJsonAsync(system, user, default);
+                panels = ParsePanels(json);
+                storyCost = cost;
+                title = Str(json["title"]);
+            }
             if (panels.Count == 0)
             {
                 throw new InvalidOperationException("The story model returned no panels.");
             }
             await Update(id, e =>
             {
-                e.Title = Str(json["title"]) ?? p.Title;
+                e.Title = title ?? p.Title;
                 e.Panels = panels;
                 e.PanelCount = panels.Count;
                 e.Status = audioOnly ? "voice" : "images";
                 e.Progress = audioOnly ? $"Recording narration 0/{panels.Count}" : $"Drawing panels 0/{panels.Count}";
             }, storyCost);
-
+            
             if (audioOnly)
             {
                 await RecordNarrationAsync(id, panels);
@@ -440,7 +587,17 @@ public sealed class StudioService(
                         refs.Add(styleRef);
                     }
                     // Portrait for every character first; outfit sheets after, while there's room (max 10 references).
-                    refs.AddRange(inPanel.Where(c => portraitRefs.ContainsKey(c.Name)).Select(c => portraitRefs[c.Name]));
+                    foreach (var c in inPanel)
+                    {
+                        if (c.StageAt(panel.Part) is { PortraitFile: { } stageFile })
+                        {
+                            refs.Add(await DataUrl(id, stageFile, default));
+                        }
+                        else if (portraitRefs.TryGetValue(c.Name, out var portrait))
+                        {
+                            refs.Add(portrait);
+                        }
+                    }
                     foreach (var c in inPanel.Where(c => outfitSheetRefs.ContainsKey(c.Name)))
                     {
                         if (refs.Count < 10)
@@ -455,7 +612,8 @@ public sealed class StudioService(
                             : null) ?? c.Outfit;
                     var who = inPanel.Count == 0
                         ? ""
-                        : " Characters: " + string.Join("; ", inPanel.Select(c => c.Describe(OutfitFor(c)))) +
+                        : " Characters: " + string.Join("; ", inPanel.Select(c =>
+                            c.Describe(OutfitFor(c)) + (c.StageAt(panel.Part) is { } st ? $", now changed: {st.Changes}" : ""))) +
                           ". Each character must match their reference portrait (face, hair, body); clothing as described.";
                     var prompt = $"{style.Prompt}. {panel.Shot} shot. {panel.ImagePrompt}.{who} {Prompts.ImageGuard}";
                     var quality = inPanel.Count >= 2 ? "high" : "low";
@@ -537,10 +695,79 @@ public sealed class StudioService(
             p.SpentUsd += cost;
         });
 
-    private async Task<(JsonNode Json, decimal Cost)> ChatJsonAsync(string system, string user, CancellationToken ct)
+    private static List<EpisodePanel> ParsePanels(JsonNode json) =>
+        (json["panels"] as JsonArray ?? []).Select(n => new EpisodePanel
+        {
+            Shot = Str(n?["shot"]) ?? "medium",
+            Characters = (n?["characters"] as JsonArray ?? []).Select(Str).OfType<string>().ToList(),
+            ImagePrompt = Str(n?["image_prompt"]) ?? "",
+            Narration = Str(n?["narration"]) ?? "",
+            Outfits = (n?["outfits"] as JsonObject ?? [])
+                .Select(kv => (kv.Key, Value: Str(kv.Value)))
+                .Where(kv => kv.Value is not null)
+                .ToDictionary(kv => kv.Key, kv => kv.Value!, StringComparer.OrdinalIgnoreCase),
+        }).Where(x => x.Narration.Length > 0).ToList();
+
+    /// <summary>
+    /// Writes the panels part by part from the planned arc, in chunks the story model handles well,
+    /// passing the plan and the story so far so the whole thing stays on course.
+    /// A test run writes only the opening of part 1.
+    /// </summary>
+    private async Task<(List<EpisodePanel> Panels, decimal Cost)> WriteFromArcAsync(
+        string id, Project p, StoryArc arc, string baseSystem, string baseUser, int panelCount)
     {
-        var extra = new JsonObject { ["reasoning"] = new JsonObject { ["effort"] = models.StoryReasoningEffort } };
-        var result = await client.ChatAsync(models.StoryModel, system, user, extra, ct);
+        const int chunk = 20;
+        var plan = $"Logline: {arc.Logline}\nPacing: {arc.Pacing}\n" +
+                   string.Join("\n", arc.Parts.Select((x, i) =>
+                       $"Part {i + 1}: {x.Title} ({x.Panels} panels, {x.Pace} pace). {x.Summary} Beats: {x.Beats.Replace("\n", "; ")}. Ends on: {x.EndsOn}")) +
+                   $"\nEnding: {arc.Ending}" +
+                   string.Concat(p.Characters.SelectMany(c => c.Stages.Select(st =>
+                       $"\nFrom part {st.FromPart}, {c.Name} changes ({st.Label}): {st.Changes}")));
+        var jobs = new List<(int Part, int Count, bool Last)>();
+        if (panelCount < arc.Parts.Sum(x => x.Panels))
+        {
+            jobs.Add((0, panelCount, true)); // test run: the opening only
+        }
+        else
+        {
+            for (var i = 0; i < arc.Parts.Count; i++)
+            {
+                for (var left = arc.Parts[i].Panels; left > 0; left -= chunk)
+                {
+                    jobs.Add((i, Math.Min(chunk, left), left <= chunk));
+                }
+            }
+        }
+
+        var panels = new List<EpisodePanel>();
+        decimal cost = 0;
+        for (var j = 0; j < jobs.Count; j++)
+        {
+            var (part, count, last) = jobs[j];
+            var x = arc.Parts[part];
+            var sofar = panels.Count == 0
+                ? "Nothing yet: this is the opening, start with a strong hook."
+                : "Story so far (last panels): " + string.Join(" ", panels.TakeLast(8).Select(q => q.Narration));
+            var task = $"Write the next {count} panels, covering part {part + 1} \"{x.Title}\" at a {x.Pace} pace" +
+                       (last ? $", finishing the part on: {x.EndsOn}" : ", continuing the part without finishing it") + ".";
+            var system = baseSystem.Replace("Write exactly", "Write exactly").Replace(
+                $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. ",
+                $"Write exactly {count} panels. Follow the story plan; do not skip ahead or repeat earlier panels. ");
+            var user = $"{baseUser}\n\nSTORY PLAN\n{plan}\n\n{sofar}\n\n{task}";
+            await Update(id, e => e.Progress = $"Writing the story: part {part + 1} of {arc.Parts.Count} ({panels.Count} panels so far)", 0);
+            var (json, c) = await ChatJsonAsync(system, user, default);
+            var written = ParsePanels(json).Take(count).ToList();
+            written.ForEach(q => q.Part = part + 1);
+            panels.AddRange(written);
+            cost += c;
+        }
+        return (panels, cost);
+    }
+
+    private async Task<(JsonNode Json, decimal Cost)> ChatJsonAsync(string system, string user, CancellationToken ct, string? model = null)
+    {
+        var extra = model is null ? new JsonObject { ["reasoning"] = new JsonObject { ["effort"] = models.StoryReasoningEffort } } : null;
+        var result = await client.ChatAsync(model ?? models.StoryModel, system, user, extra, ct);
         var text = result.Content;
         var start = text.IndexOf('{');
         var end = text.LastIndexOf('}');
@@ -573,6 +800,11 @@ public sealed class StudioService(
             }
             catch (OpenRouterException ex) when (attempt < 3 && (ex.Status == 429 || ex.Status >= 500))
             {
+                await Task.Delay(TimeSpan.FromSeconds(5 * attempt));
+            }
+            catch (HttpRequestException) when (attempt < 3)
+            {
+                // Dropped connection: try again.
                 await Task.Delay(TimeSpan.FromSeconds(5 * attempt));
             }
         }

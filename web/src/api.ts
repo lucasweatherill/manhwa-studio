@@ -60,6 +60,18 @@ export type Character = {
   outfits: Outfit[]
   poseSheetFile: string | null
   outfitSheetFile: string | null
+  stages: CharacterStage[]
+}
+export type CharacterStage = { id: string; label: string; fromPart: number; changes: string; portraitFile: string | null }
+export type ArcPart = { title: string; pace: string; panels: number; summary: string; beats: string; endsOn: string }
+export type StoryArc = {
+  logline: string
+  pacing: string
+  parts: ArcPart[]
+  ending: string
+  plannedForPanels: number
+  costUsd: number
+  createdAt: string
 }
 export type Outfit = { name: string; description: string }
 export type EpisodePanel = {
@@ -96,6 +108,7 @@ export type Project = {
   targetMinutes: number
   wordsPerPanel: number
   keyScene: string | null
+  arc: StoryArc | null
   styles: StyleOption[]
   chosenStyle: number | null
   characters: Character[]
@@ -128,6 +141,9 @@ export const projects = {
   suggestOutfits: (id: string, cid: string) => post<Project>(`${P(id)}/characters/${cid}/outfits/suggest`),
   drawSheet: (id: string, cid: string, page: 'poses' | 'outfits') =>
     post<Project>(`${P(id)}/characters/${cid}/sheet/${page}`),
+  drawStage: (id: string, cid: string, sid: string) => post<Project>(`${P(id)}/characters/${cid}/stages/${sid}/portrait`),
+  planArc: (id: string) => post<Project>(`${P(id)}/arc/plan`),
+  saveArc: (id: string, arc: StoryArc) => put<Project>(`${P(id)}/arc`, arc),
   approvePortrait: (id: string, cid: string, approved: boolean) =>
     put<Project>(`${P(id)}/characters/${cid}/approve`, { approved }),
   startEpisode: (id: string, mode: 'test' | 'full', audioOnly = false) =>

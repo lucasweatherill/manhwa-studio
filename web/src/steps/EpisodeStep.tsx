@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, projects, type Status } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, usd } from '../ui'
+import ArcEditor from './ArcEditor'
 
 const TEST_PANELS = 5
 // Rough per-panel cost: FLUX 1K image (fast $0.0075, quality $0.015) plus a share of the GLM story call.
@@ -18,7 +19,8 @@ const statusLabel: Record<string, string> = {
   failed: 'Failed',
 }
 
-export default function EpisodeStep({ project, run }: StepProps) {
+export default function EpisodeStep(props: StepProps) {
+  const { project, run } = props
   const id = project.id
   const [status, setStatus] = useState<Status | null>(null)
   const [busy, setBusy] = useState(false)
@@ -34,6 +36,7 @@ export default function EpisodeStep({ project, run }: StepProps) {
   const accepted = project.characters.filter((c) => c.portraitApproved).length
   const checks = [
     { ok: project.premise.trim().length > 0, text: 'Premise written', href: 'story' },
+    { ok: !!project.arc, text: project.arc ? `Story arc planned (${project.arc.parts.length} parts)` : 'Story arc planned (otherwise written in one go)', href: 'episode', optional: true },
     { ok: !!style, text: style ? `Art style: ${style.name}` : 'Art style chosen', href: 'style', optional: audioOnly },
     {
       ok: project.characters.length > 0 && accepted === project.characters.length,
@@ -71,6 +74,7 @@ export default function EpisodeStep({ project, run }: StepProps) {
 
   return (
     <div>
+      <ArcEditor {...props} />
       <div className="grid gap-4 md:grid-cols-2">
         <section className="rounded-xl border border-slate-200 bg-white p-4">
           <h3 className="mb-3 font-semibold">Ready to make an episode?</h3>
