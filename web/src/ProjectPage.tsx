@@ -6,6 +6,7 @@ import StyleStep from './steps/StyleStep'
 import CharactersStep from './steps/CharactersStep'
 import EpisodeStep from './steps/EpisodeStep'
 import ArcEditor from './steps/ArcEditor'
+import FinalStep from './steps/FinalStep'
 import VoicesPage from './VoicesPage'
 
 const steps = [
@@ -15,6 +16,7 @@ const steps = [
   { key: 'voice', label: '4. Voice' },
   { key: 'plan', label: '5. Plan' },
   { key: 'episode', label: '6. Episode' },
+  { key: 'final', label: '7. Final video' },
 ]
 
 export type StepProps = {
@@ -35,7 +37,8 @@ export default function ProjectPage({ id, step }: { id: string; step: string }) 
 
   // Poll while an episode is being made.
   const running =
-    (project?.episode?.isRunning ?? false) || Object.values(project?.partEpisodes ?? {}).some((e) => e.isRunning)
+    (project?.episode?.isRunning ?? false) || Object.values(project?.partEpisodes ?? {}).some((e) => e.isRunning) ||
+    (project?.final?.isRunning ?? false)
   useEffect(() => {
     if (!running) return
     const t = setInterval(reload, 2000)
@@ -82,6 +85,7 @@ export default function ProjectPage({ id, step }: { id: string; step: string }) 
       {step === 'voice' && <VoicesPage />}
       {step === 'plan' && <ArcEditor {...props} />}
       {step === 'episode' && <EpisodeStep {...props} />}
+      {step === 'final' && <FinalStep {...props} />}
     </section>
   )
 }

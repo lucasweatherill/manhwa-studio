@@ -1,5 +1,7 @@
-import { projects, type Episode, type StoryArc } from '../api'
-import { usd } from '../ui'
+import { useState } from 'react'
+import { projects, type Episode, type EpisodePanel, type Project, type StoryArc } from '../api'
+import { approx, PER_PANEL } from '../costs'
+import { Button, inputClass, usd } from '../ui'
 
 export const statusLabel: Record<string, string> = {
   queued: 'Queued',
@@ -12,7 +14,19 @@ export const statusLabel: Record<string, string> = {
 }
 
 /** Progress, the finished video or MP3, and every panel of one episode. */
-export default function EpisodeView({ id, ep, heading, arc }: { id: string; ep: Episode; heading?: string; arc?: StoryArc | null }) {
+export default function EpisodeView({
+  id,
+  ep,
+  heading,
+  arc,
+  run,
+}: {
+  id: string
+  ep: Episode
+  heading?: string
+  arc?: StoryArc | null
+  run?: (action: () => Promise<Project>) => Promise<boolean>
+}) {
   const stamp = encodeURIComponent(ep.startedAt)
   return (
     <section className="mt-6">
@@ -34,6 +48,23 @@ export default function EpisodeView({ id, ep, heading, arc }: { id: string; ep: 
         )}
         {ep.status === 'failed' && ep.error && (
           <p className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{ep.error}</p>
+        )}
+
+        {!ep.isRunning && ep.edited && run && (
+          <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
+            <p className="flex-1 text-sm">
+              <b>You've changed some panels.</b> Rebuild the {ep.audioOnly ? 'MP3' : 'video'} to include them. Nothing is redrawn or
+              rewritten; only narration you edited and haven't re-recorded yet is recorded.
+            </p>
+            <Button
+              variant="primary"
+              onClick={() =>
+                run(() => projects.startEpisode(id, ep.mode === 'full' ? 'full' : 'test', ep.audioOnly, false, ep.mode === 'part' ? ep.part : 0))
+              }
+            >
+              Rebuild the {ep.audioOnly ? 'MP3' : 'video'}
+            </Button>
+          </div>
         )}
 
         {!ep.isRunning && arc && <BeatCheck ep={ep} arc={arc} />}
@@ -67,32 +98,7 @@ export default function EpisodeView({ id, ep, heading, arc }: { id: string; ep: 
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {ep.panels.map((p, i) => (
-            <article key={i} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-              {!ep.audioOnly && (
-                <div className="flex aspect-video items-center justify-center bg-slate-100">
-                  {p.imageFile ? (
-                    <img src={`${projects.file(id, p.imageFile)}?v=${stamp}`} alt={`Panel ${i + 1}`} className="h-full w-full object-cover" />
-                  ) : (
-                    <span className="text-xs text-slate-400">Panel {i + 1}</span>
-                  )}
-                </div>
-              )}
-              <div className="space-y-2 p-3 text-sm">
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span>
-                    {i + 1}. {p.shot}
-                    {p.characters.length > 0 && ` · ${p.characters.join(', ')}`}
-                  </span>
-                  {p.audioFile && <audio controls preload="none" className="h-7 w-32" src={`${projects.file(id, p.audioFile)}?v=${stamp}`} />}
-                </div>
-                {p.beat && (
-                  <p className="text-xs font-medium text-indigo-700">
-                    Part {p.part} · Beat {p.beat}
-                  </p>
-                )}
-                <p>{p.narration}</p>
-              </div>
-            </article>
+            <PanelCard key={i} id={id} ep={ep} panel={p} index={i} stamp={stamp} run={run} />
           ))}
         </div>
       </section>
@@ -155,5 +161,139 @@ function BeatCheck({ ep, arc }: { ep: Episode; arc: StoryArc }) {
         plan since, write the story again to match.
       </p>
     </details>
+  )
+}
+
+/** One panel, with fixes: edit its narration or picture description, draw it again, or record its line again. */
+function PanelCard(props: {
+  id: string
+  ep: Episode
+  panel: EpisodePanel
+  index: number
+  stamp: string
+  run?: (action: () => Promise<Project>) => Promise<boolean>
+}) {
+  const { id, ep, panel: p, index: i, stamp, run } = props
+  const part = ep.mode === 'part' ? ep.part : 0
+  const [editing, setEditing] = useState(false)
+  const [narration, setNarration] = useState(p.narration)
+  const [imagePrompt, setImagePrompt] = useState(p.imagePrompt)
+  const [busy, setBusy] = useState<string | null>(null)
+  const canFix = !!run && !ep.isRunning
+
+  async function act(key: string, action: () => Promise<Project>) {
+    if (!run) return
+    setBusy(key)
+    await run(action)
+    setBusy(null)
+  }
+  const textChanged = narration.trim() !== p.narration
+  const promptChanged = imagePrompt.trim() !== p.imagePrompt
+
+  return (
+    <article className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      {!ep.audioOnly && (
+        <div className="flex aspect-video items-center justify-center bg-slate-100">
+          {p.imageFile ? (
+            <img src={`${projects.file(id, p.imageFile)}?v=${stamp}`} alt={`Panel ${i + 1}`} className="h-full w-full object-cover" />
+          ) : (
+            <span className="text-xs text-slate-400">Panel {i + 1}</span>
+          )}
+        </div>
+      )}
+      <div className="space-y-2 p-3 text-sm">
+        <div className="flex items-center justify-between text-xs text-slate-500">
+          <span>
+            {i + 1}. {p.shot}
+            {p.characters.length > 0 && ` · ${p.characters.join(', ')}`}
+          </span>
+          {p.audioFile && <audio controls preload="none" className="h-7 w-32" src={`${projects.file(id, p.audioFile)}?v=${stamp}`} />}
+        </div>
+        {p.beat && (
+          <p className="text-xs font-medium text-indigo-700">
+            Part {p.part} · Beat {p.beat}
+          </p>
+        )}
+        {!editing && <p>{p.narration}</p>}
+        {!editing && !p.audioFile && ep.status === 'done' && (
+          <p className="text-xs text-amber-700">Narration changed: recorded when you rebuild, or re-record it now.</p>
+        )}
+        {canFix && !editing && (
+          <button className="text-xs font-medium text-indigo-700 hover:underline" onClick={() => setEditing(true)}>
+            Fix this panel
+          </button>
+        )}
+        {canFix && editing && (
+          <div className="space-y-2 border-t border-slate-100 pt-2">
+            <label className="block text-xs font-medium text-slate-600">
+              Narration
+              <textarea className={`${inputClass} mt-1 h-20`} value={narration} onChange={(e) => setNarration(e.target.value)} />
+            </label>
+            {!ep.audioOnly && (
+              <label className="block text-xs font-medium text-slate-600">
+                What the picture shows
+                <textarea className={`${inputClass} mt-1 h-20`} value={imagePrompt} onChange={(e) => setImagePrompt(e.target.value)} />
+              </label>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="primary"
+                busy={busy === 'save'}
+                disabled={busy !== null || (!textChanged && !promptChanged)}
+                onClick={() =>
+                  act('save', () => projects.editPanel(id, part, i, { narration, imagePrompt })).then(() => setEditing(false))
+                }
+              >
+                Save text
+              </Button>
+              {!ep.audioOnly && (
+                <Button
+                  variant="secondary"
+                  busy={busy === 'redraw'}
+                  disabled={busy !== null}
+                  title="Draws this panel again from the description above (a new attempt even if you didn't change it)"
+                  onClick={() =>
+                    act('redraw', async () => {
+                      if (textChanged) await projects.editPanel(id, part, i, { narration })
+                      return projects.redrawPanel(id, part, i, imagePrompt)
+                    })
+                  }
+                >
+                  Redraw picture (~{approx(PER_PANEL)})
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                busy={busy === 'voice'}
+                disabled={busy !== null}
+                title="Records this line again, in the voice chosen now"
+                onClick={() =>
+                  act('voice', async () => {
+                    if (textChanged || promptChanged) await projects.editPanel(id, part, i, { narration, imagePrompt })
+                    return projects.revoicePanel(id, part, i)
+                  })
+                }
+              >
+                Re-record line
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={busy !== null}
+                onClick={() => {
+                  setNarration(p.narration)
+                  setImagePrompt(p.imagePrompt)
+                  setEditing(false)
+                }}
+              >
+                Close
+              </Button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Changes show in the {ep.audioOnly ? 'MP3' : 'video'} after you rebuild it (the button appears at the top).
+            </p>
+          </div>
+        )}
+      </div>
+    </article>
   )
 }

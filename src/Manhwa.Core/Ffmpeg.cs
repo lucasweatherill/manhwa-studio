@@ -117,12 +117,16 @@ public sealed class Ffmpeg
             outFile,
         ]);
 
+    /// <summary>The audio of any file (MP3 or MP4) as 48 kHz stereo WAV, for joining.</summary>
+    public Task ToWavAsync(string input, string outWav) =>
+        RunAsync(_ffmpeg, ["-y", "-hide_banner", "-loglevel", "error", "-i", input, "-vn", "-ar", "48000", "-ac", "2", outWav]);
+
     /// <summary>Encodes narration to an MP3 for listening, loudness-normalised to -14 LUFS.</summary>
     public Task EncodeMp3Async(string audio, string outFile) =>
         RunAsync(_ffmpeg,
         [
             "-y", "-hide_banner", "-loglevel", "error",
-            "-i", audio,
+            "-i", audio, "-vn",
             "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
             "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100",
             outFile,

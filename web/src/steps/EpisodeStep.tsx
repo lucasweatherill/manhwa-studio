@@ -173,7 +173,7 @@ export default function EpisodeStep(props: StepProps) {
           ))}
         </div>
       )}
-      {shown && <EpisodeView id={id} ep={shown.ep} arc={project.arc} heading={shown.ep.title ? `${shown.label}: ${shown.ep.title}` : shown.label} />}
+      {shown && <EpisodeView id={id} ep={shown.ep} arc={project.arc} run={run} heading={shown.ep.title ? `${shown.label}: ${shown.ep.title}` : shown.label} />}
     </div>
   )
 }

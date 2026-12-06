@@ -30,6 +30,9 @@ public sealed class Project
     /// <summary>Episodes made one arc part at a time, keyed by part number (1-based).</summary>
     public Dictionary<int, Episode> PartEpisodes { get; set; } = [];
 
+    /// <summary>The finished parts joined into one upload, with chapters, title, description and thumbnail.</summary>
+    public FinalCut? Final { get; set; }
+
     /// <summary>Earlier versions of the arc, newest first, for undo.</summary>
     public List<StoryArc> ArcHistory { get; set; } = [];
     public decimal SpentUsd { get; set; }
@@ -211,6 +214,9 @@ public sealed class Episode
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? FinishedAt { get; set; }
 
+    /// <summary>Panels were changed (text, picture or narration) since the video or MP3 was built.</summary>
+    public bool Edited { get; set; }
+
     public bool IsRunning => Status is not ("done" or "failed");
 }
 
@@ -231,4 +237,39 @@ public sealed class EpisodePanel
 
     /// <summary>Which outfit (by name) each character wears in this panel.</summary>
     public Dictionary<string, string> Outfits { get; set; } = [];
+}
+
+public sealed class FinalCut
+{
+    /// <summary>building, done, failed; "" before the first build.</summary>
+    public string Status { get; set; } = "";
+    public string Progress { get; set; } = "";
+    public string? Error { get; set; }
+    public bool AudioOnly { get; set; }
+    public string? VideoFile { get; set; }
+    public string? AudioFile { get; set; }
+    public double? Seconds { get; set; }
+
+    /// <summary>The arc parts (1-based) included, in order.</summary>
+    public List<int> Parts { get; set; } = [];
+    public List<Chapter> Chapters { get; set; } = [];
+
+    public string YouTubeTitle { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string Tags { get; set; } = "";
+    public string ThumbnailIdea { get; set; } = "";
+    public string ThumbnailText { get; set; } = "";
+    public string? ThumbnailFile { get; set; }
+
+    public decimal CostUsd { get; set; }
+    public DateTimeOffset? StartedAt { get; set; }
+    public DateTimeOffset? FinishedAt { get; set; }
+
+    public bool IsRunning => Status == "building";
+}
+
+public sealed class Chapter
+{
+    public double Seconds { get; set; }
+    public string Title { get; set; } = "";
 }

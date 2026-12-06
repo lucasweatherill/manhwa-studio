@@ -842,6 +842,7 @@ public sealed class StudioService(
                 {
                     e.AudioFile = mp3;
                     e.VideoSeconds = secs;
+                    e.Edited = false;
                     e.Status = "done";
                     e.Progress = "Done";
                     e.FinishedAt = DateTimeOffset.UtcNow;
@@ -854,17 +855,7 @@ public sealed class StudioService(
             }
 
             // 2. Panels: up to 3 at a time. Style sample + portraits of the characters in the panel as references.
-            var styleRef = style.SampleFile is { } s ? await DataUrl(id, s, default) : null;
-            var portraitRefs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var c in p.Characters.Where(c => c.PortraitFile is not null))
-            {
-                portraitRefs[c.Name] = await DataUrl(id, c.PortraitFile!, default);
-            }
-            var outfitSheetRefs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var c in p.Characters.Where(c => c.OutfitSheetFile is not null))
-            {
-                outfitSheetRefs[c.Name] = await DataUrl(id, c.OutfitSheetFile!, default);
-            }
+            var refCache = new ConcurrentDictionary<string, string>();
             var drawn = 0;
             using var gate = new SemaphoreSlim(3);
             await Task.WhenAll(panels.Select(async (panel, i) =>
@@ -877,56 +868,14 @@ public sealed class StudioService(
                         Interlocked.Increment(ref drawn); // drawn in an earlier run of this story
                         return;
                     }
-                    var inPanel = p.Characters
-                        .Where(c => panel.Characters.Any(n => n.Contains(c.Name, StringComparison.OrdinalIgnoreCase) ||
-                                                              c.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
-                        .Take(4)
-                        .ToList();
-                    var refs = new List<string>();
-                    if (styleRef is not null)
-                    {
-                        refs.Add(styleRef);
-                    }
-                    // Portrait for every character first; outfit sheets after, while there's room (max 10 references).
-                    foreach (var c in inPanel)
-                    {
-                        if (c.StageAt(panel.Part) is { PortraitFile: { } stageFile })
-                        {
-                            refs.Add(await DataUrl(id, stageFile, default));
-                        }
-                        else if (portraitRefs.TryGetValue(c.Name, out var portrait))
-                        {
-                            refs.Add(portrait);
-                        }
-                    }
-                    foreach (var c in inPanel.Where(c => outfitSheetRefs.ContainsKey(c.Name)))
-                    {
-                        if (refs.Count < 10)
-                        {
-                            refs.Add(outfitSheetRefs[c.Name]);
-                        }
-                    }
-                    string OutfitFor(Character c) =>
-                        (panel.Outfits.FirstOrDefault(kv => kv.Key.Contains(c.Name, StringComparison.OrdinalIgnoreCase) ||
-                                                            c.Name.Contains(kv.Key, StringComparison.OrdinalIgnoreCase)).Value is { } name
-                            ? c.FindOutfit(name)?.Description
-                            : null) ?? c.Outfit;
-                    var who = inPanel.Count == 0
-                        ? ""
-                        : " Characters: " + string.Join("; ", inPanel.Select(c =>
-                            c.Describe(OutfitFor(c)) + (c.StageAt(panel.Part) is { } st ? $", now changed: {st.Changes}" : ""))) +
-                          ". Each character must match their reference portrait (face, hair, body); clothing as described.";
-                    var prompt = $"{style.Prompt}. {panel.Shot} shot. {panel.ImagePrompt}.{who} {Prompts.ReferenceUse}{Prompts.Guard(p.Content, inPanel.Any(c => c.Age < 18))}";
-                    var quality = inPanel.Count >= 2 ? "high" : "low";
-                    var img = await WithRetry(() => client.ImageAsync(models.ImageModel, prompt, "16:9", "1K", quality, refs));
                     var file = $"{Prefix(part)}-panel-{i + 1:000}.png";
-                    await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes);
+                    var cost = await DrawPanelAsync(id, p, style, panel, file, refCache);
                     var done = Interlocked.Increment(ref drawn);
                     await Update(id, part, e =>
                     {
                         e.Panels[i].ImageFile = file;
                         e.Progress = $"Drawing panels {done}/{panels.Count}";
-                    }, img.CostUsd);
+                    }, cost);
                 }
                 finally
                 {
@@ -968,6 +917,7 @@ public sealed class StudioService(
             {
                 e.VideoFile = output;
                 e.VideoSeconds = length;
+                e.Edited = false;
                 e.Status = "done";
                 e.Progress = "Done";
                 e.FinishedAt = DateTimeOffset.UtcNow;
@@ -982,6 +932,340 @@ public sealed class StudioService(
                 e.FinishedAt = DateTimeOffset.UtcNow;
             }, 0);
         }
+    }
+
+    /// <summary>
+    /// Draws one panel: the style sample, then each character's portrait (or their look for this part of the story), then
+    /// outfit sheets while there is room (max 10 references).
+    /// </summary>
+    private async Task<decimal> DrawPanelAsync(
+        string id, Project p, StyleOption style, EpisodePanel panel, string file, ConcurrentDictionary<string, string> refCache)
+    {
+        async Task<string> Ref(string name)
+        {
+            if (!refCache.TryGetValue(name, out var url))
+            {
+                url = await DataUrl(id, name, default);
+                refCache[name] = url;
+            }
+            return url;
+        }
+        var inPanel = p.Characters
+            .Where(c => panel.Characters.Any(n => n.Contains(c.Name, StringComparison.OrdinalIgnoreCase) ||
+                                                  c.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
+            .Take(4)
+            .ToList();
+        var refs = new List<string>();
+        if (style.SampleFile is { } sample)
+        {
+            refs.Add(await Ref(sample));
+        }
+        foreach (var c in inPanel)
+        {
+            if (c.StageAt(panel.Part) is { PortraitFile: { } stageFile })
+            {
+                refs.Add(await Ref(stageFile));
+            }
+            else if (c.PortraitFile is { } portrait)
+            {
+                refs.Add(await Ref(portrait));
+            }
+        }
+        foreach (var c in inPanel.Where(c => c.OutfitSheetFile is not null))
+        {
+            if (refs.Count < 10)
+            {
+                refs.Add(await Ref(c.OutfitSheetFile!));
+            }
+        }
+        string OutfitFor(Character c) =>
+            (panel.Outfits.FirstOrDefault(kv => kv.Key.Contains(c.Name, StringComparison.OrdinalIgnoreCase) ||
+                                                c.Name.Contains(kv.Key, StringComparison.OrdinalIgnoreCase)).Value is { } name
+                ? c.FindOutfit(name)?.Description
+                : null) ?? c.Outfit;
+        var who = inPanel.Count == 0
+            ? ""
+            : " Characters: " + string.Join("; ", inPanel.Select(c =>
+                c.Describe(OutfitFor(c)) + (c.StageAt(panel.Part) is { } st ? $", now changed: {st.Changes}" : ""))) +
+              ". Each character must match their reference portrait (face, hair, body); clothing as described.";
+        var prompt = $"{style.Prompt}. {panel.Shot} shot. {panel.ImagePrompt}.{who} {Prompts.ReferenceUse}{Prompts.Guard(p.Content, inPanel.Any(c => c.Age < 18))}";
+        var quality = inPanel.Count >= 2 ? "high" : "low";
+        var img = await WithRetry(() => client.ImageAsync(models.ImageModel, prompt, "16:9", "1K", quality, refs));
+        await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes);
+        return img.CostUsd;
+    }
+
+    // ---------- Fixing one panel ----------
+
+    private async Task<(Project P, Episode E, EpisodePanel Panel)> PanelFor(string id, int part, int index, CancellationToken ct)
+    {
+        if (IsRunning(id))
+        {
+            throw new InvalidOperationException("Wait for the episode that's being made to finish first.");
+        }
+        var p = await Load(id, ct);
+        var e = GetEpisode(p, part) ?? throw new InvalidOperationException("Make the episode first.");
+        if (index < 0 || index >= e.Panels.Count)
+        {
+            throw new ArgumentException("No such panel.");
+        }
+        return (p, e, e.Panels[index]);
+    }
+
+    /// <summary>Saves edited narration or picture description. Changed narration is recorded again on the next build.</summary>
+    public async Task<Project> EditPanelAsync(string id, int part, int index, string? narration, string? imagePrompt, CancellationToken ct = default)
+    {
+        await PanelFor(id, part, index, ct);
+        return await store.UpdateAsync(id, x =>
+        {
+            var panel = GetEpisode(x, part)!.Panels[index];
+            if (narration is not null && narration.Trim() != panel.Narration)
+            {
+                panel.Narration = narration.Trim();
+                panel.AudioFile = null;
+                GetEpisode(x, part)!.Edited = true;
+            }
+            if (imagePrompt is not null)
+            {
+                panel.ImagePrompt = imagePrompt.Trim();
+            }
+        }, ct);
+    }
+
+    /// <summary>Draws one panel again (with a new description if given), keeping the rest of the episode.</summary>
+    public async Task<Project> RedrawPanelAsync(string id, int part, int index, string? imagePrompt, CancellationToken ct = default)
+    {
+        var (p, _, panel) = await PanelFor(id, part, index, ct);
+        var style = p.Style ?? throw new InvalidOperationException("Choose an art style first.");
+        if (!string.IsNullOrWhiteSpace(imagePrompt))
+        {
+            panel.ImagePrompt = imagePrompt.Trim();
+        }
+        var file = $"{Prefix(part)}-panel-{index + 1:000}-{Stamp()}.png";
+        var cost = await DrawPanelAsync(id, p, style, panel, file, new ConcurrentDictionary<string, string>());
+        return await store.UpdateAsync(id, x =>
+        {
+            var ep = GetEpisode(x, part)!;
+            ep.Panels[index].ImagePrompt = panel.ImagePrompt;
+            ep.Panels[index].ImageFile = file;
+            ep.Edited = true;
+            ep.CostUsd += cost;
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
+    /// <summary>Records one panel's narration again, in the voice chosen now.</summary>
+    public async Task<Project> RevoicePanelAsync(string id, int part, int index, CancellationToken ct = default)
+    {
+        var (_, _, panel) = await PanelFor(id, part, index, ct);
+        var voiceSettings = settings.Load();
+        var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, panel.Narration, voiceSettings.Voice));
+        var file = $"{Prefix(part)}-voice-{index + 1:000}-{Stamp()}.mp3";
+        await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes, ct);
+        return await store.UpdateAsync(id, x =>
+        {
+            var ep = GetEpisode(x, part)!;
+            ep.Panels[index].AudioFile = file;
+            ep.Edited = true;
+            ep.CostUsd += speech.CostUsd ?? 0;
+            x.SpentUsd += speech.CostUsd ?? 0;
+        }, ct);
+    }
+
+    // ---------- Final video ----------
+
+    /// <summary>Joins every finished part, in order, into one video (or MP3) with a YouTube chapter per part.</summary>
+    public async Task<Project> StartFinalAsync(string id, bool audioOnly, CancellationToken ct = default)
+    {
+        if (IsRunning(id))
+        {
+            throw new InvalidOperationException("Something is already being made for this story. Wait for it to finish.");
+        }
+        var p = await Load(id, ct);
+        var arc = p.Arc ?? throw new InvalidOperationException("Plan the story arc and make its parts first.");
+        var ready = Enumerable.Range(1, arc.Parts.Count)
+            .Where(n => p.PartEpisodes.TryGetValue(n, out var e) && e.Status == "done" &&
+                        (audioOnly ? e.AudioFile ?? e.VideoFile : e.VideoFile) is not null)
+            .ToList();
+        if (ready.Count == 0)
+        {
+            throw new InvalidOperationException(audioOnly
+                ? "No parts are finished yet. Make the parts on the Plan tab first."
+                : "No parts are finished as video yet. Make the parts (as video) on the Plan tab first.");
+        }
+        var updated = await store.UpdateAsync(id, x =>
+        {
+            x.Final ??= new FinalCut();
+            x.Final.Status = "building";
+            x.Final.Progress = "Starting";
+            x.Final.Error = null;
+            x.Final.AudioOnly = audioOnly;
+            x.Final.Parts = ready;
+            x.Final.StartedAt = DateTimeOffset.UtcNow;
+            x.Final.FinishedAt = null;
+        }, ct);
+        _episodes[id] = Task.Run(() => BuildFinalAsync(id, audioOnly, ready));
+        return updated;
+    }
+
+    private async Task BuildFinalAsync(string id, bool audioOnly, List<int> parts)
+    {
+        Task Set(Action<FinalCut> change) => store.UpdateAsync(id, x => { if (x.Final is { } f) { change(f); } });
+        try
+        {
+            var p = await Load(id, default);
+            var work = Directory.CreateDirectory(Path.Combine(store.Folder(id), "work-final")).FullName;
+            var inputs = new List<string>();
+            var chapters = new List<Chapter>();
+            var at = 0.0;
+            foreach (var n in parts)
+            {
+                var e = p.PartEpisodes[n];
+                var source = store.FilePath(id, audioOnly ? (e.AudioFile ?? e.VideoFile)! : e.VideoFile!);
+                await Set(f => f.Progress = $"Adding part {n} of {parts.Count}");
+                var title = p.Arc is { } arc && n <= arc.Parts.Count ? arc.Parts[n - 1].Title : $"Part {n}";
+                chapters.Add(new Chapter { Seconds = at, Title = title });
+                if (audioOnly)
+                {
+                    var wav = Path.Combine(work, $"part{n:00}.wav");
+                    await ffmpeg.ToWavAsync(source, wav);
+                    inputs.Add(wav);
+                    at += await ffmpeg.GetDurationSecondsAsync(wav);
+                }
+                else
+                {
+                    inputs.Add(source);
+                    at += await ffmpeg.GetDurationSecondsAsync(source);
+                }
+            }
+            await Set(f => f.Progress = audioOnly ? "Joining the narration" : "Joining the parts into one video");
+            string output;
+            if (audioOnly)
+            {
+                var joined = Path.Combine(work, "final.wav");
+                await ffmpeg.ConcatAsync(inputs, joined);
+                output = $"final-{Stamp()}.mp3";
+                await ffmpeg.EncodeMp3Async(joined, store.FilePath(id, output));
+            }
+            else
+            {
+                // Every part is rendered with the same settings, so they join without re-encoding.
+                output = $"final-{Stamp()}.mp4";
+                await ffmpeg.ConcatAsync(inputs, store.FilePath(id, output));
+            }
+            var seconds = await ffmpeg.GetDurationSecondsAsync(store.FilePath(id, output));
+            await Set(f =>
+            {
+                if (audioOnly)
+                {
+                    f.AudioFile = output;
+                }
+                else
+                {
+                    f.VideoFile = output;
+                }
+                f.Seconds = seconds;
+                f.Chapters = chapters;
+                f.Status = "done";
+                f.Progress = "Done";
+                f.FinishedAt = DateTimeOffset.UtcNow;
+            });
+        }
+        catch (Exception ex)
+        {
+            await Set(f =>
+            {
+                f.Status = "failed";
+                f.Error = ex.Message;
+                f.FinishedAt = DateTimeOffset.UtcNow;
+            });
+        }
+    }
+
+    /// <summary>"0:00 Title" lines for the description. YouTube needs the first at 0:00, 3 or more, each 10 s or longer.</summary>
+    public static string ChapterText(IEnumerable<Chapter> chapters) =>
+        string.Join("\n", chapters.Select(c =>
+        {
+            var t = TimeSpan.FromSeconds(Math.Floor(c.Seconds));
+            var stamp = t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
+            return $"{stamp} {c.Title}";
+        }));
+
+    /// <summary>Opus drafts the YouTube title, description, tags and a thumbnail idea. No spoilers of the ending.</summary>
+    public async Task<Project> DraftPublishKitAsync(string id, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        RequirePremise(p);
+        var plan = p.Arc is { } arc
+            ? $"Logline: {arc.Logline}\nParts: " + string.Join(" | ", arc.Parts.Select((x, i) => $"{i + 1}. {x.Title}: {OutlineOf(x)}"))
+            : "";
+        var system =
+            "You write YouTube packaging for a manhwa recap channel. Reply with one JSON object only, no markdown: " +
+            "{\"title\": string, \"description\": string, \"tags\": [string], \"thumbnail_idea\": string, \"thumbnail_text\": string}. " +
+            "title: under 70 characters, curiosity-driven, in the usual style of manhwa recap titles, no clickbait lies. " +
+            "description: 2 short paragraphs that hook the viewer and set up the premise WITHOUT spoiling the twists or the ending, " +
+            "then one line inviting them to subscribe. Do not add chapter times; they are added separately. " +
+            "tags: 10 to 15 search tags. thumbnail_idea: one sentence describing a single striking, readable image (one or two " +
+            "characters, a strong emotion, high contrast) that teases the story without spoiling it. thumbnail_text: 2 to 4 " +
+            "punchy words to print on the thumbnail. " + Prompts.Rules(p.Content);
+        var user = $"{StoryBrief(p)}\n{plan}";
+        var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel, maxTokens: 2500);
+        return await store.UpdateAsync(id, x =>
+        {
+            x.Final ??= new FinalCut();
+            x.Final.YouTubeTitle = Str(json["title"]) ?? x.Final.YouTubeTitle;
+            x.Final.Description = Str(json["description"]) ?? x.Final.Description;
+            x.Final.Tags = string.Join(", ", (json["tags"] as JsonArray ?? []).Select(Str).OfType<string>());
+            x.Final.ThumbnailIdea = Str(json["thumbnail_idea"]) ?? x.Final.ThumbnailIdea;
+            x.Final.ThumbnailText = Str(json["thumbnail_text"]) ?? x.Final.ThumbnailText;
+            x.Final.CostUsd += cost;
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
+    /// <summary>Draws a 16:9 thumbnail in the story's art style, using the main characters' portraits.</summary>
+    public async Task<Project> DrawThumbnailAsync(string id, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var style = p.Style ?? throw new InvalidOperationException("Choose an art style first.");
+        var f = p.Final;
+        var idea = string.IsNullOrWhiteSpace(f?.ThumbnailIdea) ? p.KeyScene : f!.ThumbnailIdea;
+        if (string.IsNullOrWhiteSpace(idea))
+        {
+            throw new InvalidOperationException("Write a thumbnail idea first, or let Opus draft one.");
+        }
+        // The characters the idea names; otherwise the lead.
+        var drawn = p.Characters.Where(c => c.PortraitFile is not null).ToList();
+        var named = drawn.Where(c => c.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Any(w => w.Length > 2 && idea.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(3).ToList();
+        var cast = named.Count > 0 ? named : drawn.Take(1).ToList();
+        var refs = new List<string>();
+        if (style.SampleFile is { } sample)
+        {
+            refs.Add(await DataUrl(id, sample, ct));
+        }
+        foreach (var c in cast)
+        {
+            refs.Add(await DataUrl(id, c.PortraitFile!, ct));
+        }
+        var who = cast.Count == 0 ? "" : " Characters: " + string.Join("; ", cast.Select(c => c.Describe(null))) +
+                  ". Each must match their reference portrait.";
+        var text = string.IsNullOrWhiteSpace(f?.ThumbnailText)
+            ? " No text or lettering."
+            : $" Large, bold, clean title lettering reading exactly \"{f!.ThumbnailText.Trim()}\", easy to read at small size; no other text.";
+        var prompt = $"{style.Prompt}. YouTube thumbnail: one dramatic, high-contrast image with a clear focal point, vivid " +
+                     $"colour and strong emotion, readable at small size. {idea}.{who}{text} {Prompts.ReferenceUse}" +
+                     Prompts.Guard(p.Content, cast.Any(c => c.Age < 18));
+        var img = await WithRetry(() => client.ImageAsync(models.ImageModel, prompt, "16:9", "2K", "high", refs));
+        var file = $"thumbnail-{Stamp()}.png";
+        await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
+        return await store.UpdateAsync(id, x =>
+        {
+            x.Final ??= new FinalCut();
+            x.Final.ThumbnailFile = file;
+            x.Final.CostUsd += img.CostUsd;
+            x.SpentUsd += img.CostUsd;
+        }, ct);
     }
 
     // ---------- Helpers ----------

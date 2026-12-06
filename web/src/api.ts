@@ -103,6 +103,29 @@ export type Episode = {
   startedAt: string
   finishedAt: string | null
   isRunning: boolean
+  edited: boolean
+}
+export type Chapter = { seconds: number; title: string }
+export type FinalCut = {
+  status: '' | 'building' | 'done' | 'failed'
+  progress: string
+  error: string | null
+  audioOnly: boolean
+  videoFile: string | null
+  audioFile: string | null
+  seconds: number | null
+  parts: number[]
+  chapters: Chapter[]
+  youTubeTitle: string
+  description: string
+  tags: string
+  thumbnailIdea: string
+  thumbnailText: string
+  thumbnailFile: string | null
+  costUsd: number
+  startedAt: string | null
+  finishedAt: string | null
+  isRunning: boolean
 }
 export type Project = {
   id: string
@@ -117,6 +140,7 @@ export type Project = {
   arc: StoryArc | null
   arcHistory: StoryArc[]
   partEpisodes: Record<string, Episode>
+  final: FinalCut | null
   styles: StyleOption[]
   chosenStyle: number | null
   characters: Character[]
@@ -166,6 +190,16 @@ export const projects = {
     put<Project>(`${P(id)}/characters/${cid}/approve`, { approved }),
   startEpisode: (id: string, mode: 'test' | 'full', audioOnly = false, newStory = false, part = 0) =>
     post<Project>(`${P(id)}/episode`, { mode, audioOnly, newStory, part }),
+  editPanel: (id: string, part: number, index: number, edit: { narration?: string; imagePrompt?: string }) =>
+    put<Project>(`${P(id)}/episode/${part}/panels/${index}`, edit),
+  redrawPanel: (id: string, part: number, index: number, imagePrompt?: string) =>
+    post<Project>(`${P(id)}/episode/${part}/panels/${index}/redraw`, { imagePrompt }),
+  revoicePanel: (id: string, part: number, index: number) => post<Project>(`${P(id)}/episode/${part}/panels/${index}/voice`),
+  buildFinal: (id: string, audioOnly: boolean) => post<Project>(`${P(id)}/final`, { audioOnly }),
+  draftKit: (id: string) => post<Project>(`${P(id)}/final/kit`),
+  saveKit: (id: string, kit: { title?: string; description?: string; tags?: string; thumbnailIdea?: string; thumbnailText?: string }) =>
+    put<Project>(`${P(id)}/final/kit`, kit),
+  drawThumbnail: (id: string) => post<Project>(`${P(id)}/final/thumbnail`),
   restoreArc: (id: string, index: number) => post<Project>(`${P(id)}/arc/restore`, { index }),
   fitArc: (id: string) => post<Project>(`${P(id)}/arc/fit`),
   file: (id: string, name: string) => `${P(id)}/files/${encodeURIComponent(name)}`,

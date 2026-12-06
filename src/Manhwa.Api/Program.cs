@@ -143,7 +143,7 @@ projects.MapGet("/{id}", async (string id, ProjectStore store, IServiceProvider 
         return Results.NotFound();
     }
     // An episode marked as running whose job is gone was interrupted by an app restart.
-    var anyRunning = p.Episode is { IsRunning: true } || p.PartEpisodes.Values.Any(e => e.IsRunning);
+    var anyRunning = p.Episode is { IsRunning: true } || p.PartEpisodes.Values.Any(e => e.IsRunning) || p.Final is { IsRunning: true };
     if (anyRunning && sp.GetService<StudioService>() is { } studio && !studio.IsRunning(id))
     {
         p = await store.UpdateAsync(id, x =>
@@ -152,6 +152,11 @@ projects.MapGet("/{id}", async (string id, ProjectStore store, IServiceProvider 
             {
                 e.Status = "failed";
                 e.Error = "Interrupted because the app was restarted. Start it again.";
+            }
+            if (x.Final is { IsRunning: true } f)
+            {
+                f.Status = "failed";
+                f.Error = "Interrupted because the app was restarted. Build it again.";
             }
         }, ct);
     }
@@ -329,6 +334,35 @@ projects.MapPut("/{id}/characters/{cid}/approve", (string id, string cid, Approv
 projects.MapPost("/{id}/episode", (string id, StartEpisode req, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.StartEpisodeAsync(id, req.Mode ?? "test", req.AudioOnly ?? false, req.NewStory ?? false, req.Part ?? 0, ct)));
 
+projects.MapPut("/{id}/episode/{part:int}/panels/{index:int}", (string id, int part, int index, PanelEdit req, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.EditPanelAsync(id, part, index, req.Narration, req.ImagePrompt, ct)));
+
+projects.MapPost("/{id}/episode/{part:int}/panels/{index:int}/redraw", (string id, int part, int index, PanelEdit req, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.RedrawPanelAsync(id, part, index, req.ImagePrompt, ct)));
+
+projects.MapPost("/{id}/episode/{part:int}/panels/{index:int}/voice", (string id, int part, int index, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.RevoicePanelAsync(id, part, index, ct)));
+
+projects.MapPost("/{id}/final", (string id, StartFinal req, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.StartFinalAsync(id, req.AudioOnly ?? false, ct)));
+
+projects.MapPost("/{id}/final/kit", (string id, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.DraftPublishKitAsync(id, ct)));
+
+projects.MapPut("/{id}/final/kit", (string id, PublishKit req, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        p.Final ??= new FinalCut();
+        p.Final.YouTubeTitle = req.Title ?? p.Final.YouTubeTitle;
+        p.Final.Description = req.Description ?? p.Final.Description;
+        p.Final.Tags = req.Tags ?? p.Final.Tags;
+        p.Final.ThumbnailIdea = req.ThumbnailIdea ?? p.Final.ThumbnailIdea;
+        p.Final.ThumbnailText = req.ThumbnailText ?? p.Final.ThumbnailText;
+    }, ct)));
+
+projects.MapPost("/{id}/final/thumbnail", (string id, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.DrawThumbnailAsync(id, ct)));
+
 projects.MapGet("/{id}/files/{name}", (string id, string name, ProjectStore store) =>
 {
     try
@@ -431,6 +465,9 @@ internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);
 internal sealed record NewProject(string? Title);
 
 internal sealed record ArcNote(string? Note);
+internal sealed record PanelEdit(string? Narration, string? ImagePrompt);
+internal sealed record StartFinal(bool? AudioOnly);
+internal sealed record PublishKit(string? Title, string? Description, string? Tags, string? ThumbnailIdea, string? ThumbnailText);
 internal sealed record RestoreArc(int Index);
 internal sealed record ArcDetail(List<int>? Parts);
 internal sealed record StoryUpdate(string? Title, string? Genre, ContentSettings? Content, string? Premise, string? NarrationStyle, int? TargetMinutes, int? WordsPerPanel);
