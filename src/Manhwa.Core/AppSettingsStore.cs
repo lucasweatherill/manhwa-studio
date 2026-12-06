@@ -8,6 +8,12 @@ public sealed record AppSettings
 
     /// <summary>Chosen voice id; null means the model's default voice.</summary>
     public string? Voice { get; init; }
+
+    /// <summary>Most to spend on paid models in one day, in dollars. Null means no cap.</summary>
+    public decimal? DailyCapUsd { get; init; }
+
+    /// <summary>Ask before starting anything estimated above this many dollars. Null means never ask.</summary>
+    public decimal? ConfirmAboveUsd { get; init; } = 1.00m;
 }
 
 /// <summary>User choices saved to {dataDir}/settings.json, shared by the web app and the spike.</summary>

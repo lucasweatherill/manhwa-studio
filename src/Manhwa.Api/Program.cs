@@ -14,9 +14,22 @@ var dataDir = Path.GetFullPath(builder.Configuration["DataDir"]
 var apiKey = builder.Configuration["OPENROUTER_API_KEY"] ?? builder.Configuration["OpenRouter:ApiKey"];
 
 builder.Services.AddSingleton(new AppSettingsStore(dataDir));
+builder.Services.AddSingleton(sp =>
+{
+    var settings = sp.GetRequiredService<AppSettingsStore>();
+    var store = sp.GetRequiredService<ProjectStore>();
+    return new SpendLedger(dataDir)
+    {
+        DailyCap = () => settings.Load().DailyCapUsd,
+        ProjectBudget = id => store.GetAsync(id).GetAwaiter().GetResult() is { } p ? (p.BudgetUsd, p.SpentUsd) : (null, 0),
+    };
+});
 if (!string.IsNullOrWhiteSpace(apiKey))
 {
-    builder.Services.AddSingleton(new OpenRouterClient(apiKey, builder.Configuration["OpenRouter:BaseUrl"]));
+    builder.Services.AddSingleton(sp => new OpenRouterClient(apiKey, builder.Configuration["OpenRouter:BaseUrl"])
+    {
+        Ledger = sp.GetRequiredService<SpendLedger>(),
+    });
     builder.Services.AddSingleton(sp => new VoiceLibrary(sp.GetRequiredService<OpenRouterClient>(), dataDir));
     builder.Services.AddSingleton(sp => new StudioService(
         sp.GetRequiredService<OpenRouterClient>(),
@@ -31,6 +44,16 @@ builder.Services.AddProblemDetails();
 builder.Services.AddHostedService<QueueWatcher>();
 
 var app = builder.Build();
+// Paid calls made while handling /api/projects/{id}/... (and the jobs they start) count against that story.
+app.Use(async (ctx, next) =>
+{
+    var parts = ctx.Request.Path.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries);
+    if (parts is { Length: >= 3 } && parts[0] == "api" && parts[1] == "projects")
+    {
+        SpendLedger.CurrentProject = parts[2];
+    }
+    await next();
+});
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
@@ -123,6 +146,57 @@ api.MapPost("/voices/custom", async (CustomVoiceRequest req, AppSettingsStore st
 api.MapPut("/settings/voice", async (VoiceChoice choice, AppSettingsStore store, CancellationToken ct) =>
     Results.Ok(await store.UpdateAsync(s => s with { Voice = string.IsNullOrEmpty(choice.VoiceId) ? null : choice.VoiceId }, ct)));
 
+// ---------- Spending ----------
+
+api.MapGet("/spending", async (SpendLedger ledger, AppSettingsStore settingsStore, ProjectStore store, CancellationToken ct) =>
+{
+    var entries = ledger.Entries();
+    var settings = settingsStore.Load();
+    var today = SpendLedger.Today;
+    var weekAgo = DateTime.Now.Date.AddDays(-6).ToString("yyyy-MM-dd");
+    var list = await store.ListAsync(ct);
+    var titles = list.ToDictionary(p => p.Id, p => p.Title);
+    return new
+    {
+        Today = entries.Where(e => e.Day == today).Sum(e => e.Cost),
+        Week = entries.Where(e => string.CompareOrdinal(e.Day, weekAgo) >= 0).Sum(e => e.Cost),
+        settings.DailyCapUsd,
+        settings.ConfirmAboveUsd,
+        Since = entries.Count > 0 ? entries.Min(e => e.Day) : today,
+        Days = Enumerable.Range(0, 14)
+            .Select(i => DateTime.Now.Date.AddDays(-13 + i).ToString("yyyy-MM-dd"))
+            .Select(d => new { Day = d, Cost = entries.Where(e => e.Day == d).Sum(e => e.Cost) }),
+        ByKind = entries.GroupBy(e => e.Kind)
+            .Select(g => new { Name = g.Key, Cost = g.Sum(e => e.Cost), Today = g.Where(e => e.Day == today).Sum(e => e.Cost), Calls = g.Count() })
+            .OrderByDescending(x => x.Cost),
+        ByModel = entries.GroupBy(e => e.Model)
+            .Select(g => new { Name = g.Key, Cost = g.Sum(e => e.Cost), Today = g.Where(e => e.Day == today).Sum(e => e.Cost), Calls = g.Count() })
+            .OrderByDescending(x => x.Cost),
+        Stories = list.Select(p => new
+            {
+                p.Id,
+                p.Title,
+                p.BudgetUsd,
+                Spent = p.SpentUsd,
+                Today = entries.Where(e => e.ProjectId == p.Id && e.Day == today).Sum(e => e.Cost),
+                ByKind = entries.Where(e => e.ProjectId == p.Id).GroupBy(e => e.Kind)
+                    .ToDictionary(g => g.Key, g => g.Sum(e => e.Cost)),
+            })
+            .OrderByDescending(x => x.Spent),
+        Other = entries.Where(e => e.ProjectId is null || !titles.ContainsKey(e.ProjectId)).Sum(e => e.Cost),
+    };
+});
+
+api.MapPut("/spending/settings", async (SpendSettings req, AppSettingsStore store, CancellationToken ct) =>
+{
+    if (req.DailyCapUsd is < 0 || req.ConfirmAboveUsd is < 0)
+    {
+        return Results.Problem("Amounts can't be negative.", statusCode: 400);
+    }
+    var updated = await store.UpdateAsync(s => s with { DailyCapUsd = req.DailyCapUsd, ConfirmAboveUsd = req.ConfirmAboveUsd }, ct);
+    return Results.Ok(updated);
+});
+
 // ---------- Projects ----------
 
 var projects = api.MapGroup("/projects");
@@ -132,6 +206,11 @@ projects.MapGet("/", async (ProjectStore store, CancellationToken ct) =>
 
 projects.MapPost("/", async (NewProject req, ProjectStore store, CancellationToken ct) =>
     Results.Ok(await store.CreateAsync(req.Title, ct)));
+
+projects.MapPut("/{id}/budget", (string id, StoryBudget req, ProjectStore store, CancellationToken ct) =>
+    req.BudgetUsd is < 0
+        ? Task.FromResult(Results.Problem("A budget can't be negative.", statusCode: 400))
+        : Handle(() => store.UpdateAsync(id, p => p.BudgetUsd = req.BudgetUsd, ct)));
 
 projects.MapPost("/{id}/duplicate", (string id, ProjectStore store, CancellationToken ct) =>
     Handle(() => store.DuplicateAsync(id, ct)));
@@ -447,6 +526,9 @@ projects.MapGet("/{id}/final/captions.srt", async (string id, IServiceProvider s
     }
 });
 
+projects.MapPut("/{id}/character-voices", (string id, Toggle req, ProjectStore store, CancellationToken ct) =>
+    Handle(() => store.UpdateAsync(id, p => p.CharacterVoices = req.Enabled, ct)));
+
 projects.MapPut("/{id}/captions", (string id, CaptionSettings req, ProjectStore store, CancellationToken ct) => Handle(async () =>
     await store.UpdateAsync(id, p => p.BurnCaptions = req.Burn, ct)));
 
@@ -614,9 +696,14 @@ internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);
 
 internal sealed record NewProject(string? Title);
 
+internal sealed record SpendSettings(decimal? DailyCapUsd, decimal? ConfirmAboveUsd);
+
+internal sealed record StoryBudget(decimal? BudgetUsd);
+
 internal sealed record ArcNote(string? Note);
 internal sealed record CheckRequest(bool? All);
 internal sealed record CaptionSettings(bool Burn);
+internal sealed record Toggle(bool Enabled);
 internal sealed record NoteStates(Dictionary<string, string>? States);
 internal sealed record FillBeat(int Part, int Beat);
 internal sealed record BibleFacts(List<string>? Facts);

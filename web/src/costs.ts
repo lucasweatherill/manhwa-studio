@@ -16,3 +16,31 @@ export const episodeCost = (panels: number, audioOnly: boolean) =>
   STORY_BASE + panels * (audioOnly ? PER_LINE_VOICE_ONLY : PER_PANEL)
 /** An estimate, to the cent (at least one cent). */
 export const approx = (n: number) => '$' + Math.max(0.01, n).toFixed(2)
+
+/**
+ * Asks before spending more than the "ask first" amount on the Spending page, and warns when it would pass today's cap.
+ * With `always`, asks even under that amount (for big jobs that already asked). Returns true to go ahead.
+ */
+export async function confirmSpend(estimate: number, what: string, always = false): Promise<boolean> {
+  let s: { today: number; dailyCapUsd: number | null; confirmAboveUsd: number | null } | null = null
+  try {
+    const res = await fetch('/api/spending')
+    if (res.ok) s = await res.json()
+  } catch {
+    // the check is a convenience
+  }
+  const over = s?.confirmAboveUsd != null && estimate > s.confirmAboveUsd
+  const pastCap = s?.dailyCapUsd != null && s.today + estimate > s.dailyCapUsd
+  if (!over && !pastCap && !always) return true
+  const lines = [`${what}: about ${approx(estimate)}.`]
+  if (s) {
+    lines.push(
+      s.dailyCapUsd != null
+        ? `Spent today: $${s.today.toFixed(2)} of your $${s.dailyCapUsd.toFixed(2)} daily cap.`
+        : `Spent today: $${s.today.toFixed(2)}.`,
+    )
+  }
+  if (pastCap) lines.push('This would go past the cap, so it will stop part way when the cap is reached.')
+  else if (over) lines.push(`That is over your ask-first amount of $${s!.confirmAboveUsd!.toFixed(2)}.`)
+  return confirm(lines.join('\n\n') + '\n\nGo ahead?')
+}

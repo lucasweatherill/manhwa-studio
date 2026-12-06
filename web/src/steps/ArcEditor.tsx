@@ -3,7 +3,7 @@ import { projects, type ArcMoment, type ArcPart, type Episode, type Project, typ
 import type { StepProps } from '../ProjectPage'
 import { Button, Field, SaveBadge, inputClass, useAutosave, usd } from '../ui'
 import { statusLabel } from './EpisodeView'
-import { PLAN_COST, approx, episodeCost } from '../costs'
+import { PLAN_COST, approx, confirmSpend, episodeCost } from '../costs'
 
 const paceColour: Record<string, string> = { fast: 'bg-rose-500', medium: 'bg-amber-400', slow: 'bg-sky-400' }
 const paceBorder: Record<string, string> = { fast: 'border-l-rose-500', medium: 'border-l-amber-400', slow: 'border-l-sky-400' }
@@ -555,7 +555,9 @@ function MakePart(props: {
         busy={busy === `make-${n - 1}`}
         disabled={busy !== null || running || !canMake}
         title={canMake ? undefined : 'Needs detail for this part, a chosen art style and at least one character'}
-        onClick={() => make(false)}
+        onClick={async () => {
+          if (ep || (await confirmSpend(episodeCost(panels, voiceOnly), `Make part ${n}`))) make(false)
+        }}
       >
         {ep ? (voiceOnly !== ep.audioOnly ? (voiceOnly ? 'Make the MP3' : 'Make the video') : 'Make again') : 'Make part ' + n}
         {!ep && ` (~${approx(episodeCost(panels, voiceOnly))})`}
@@ -727,8 +729,9 @@ function MakeAllParts({ project, run }: StepProps) {
             variant="primary"
             busy={busy}
             disabled={busy || toMake.length === 0}
-            onClick={() => {
-              if (!confirm(`Make ${toMake.length} part${toMake.length === 1 ? '' : 's'} (${panels} panels), about ${approx(toMake.reduce((t, x) => t + episodeCost(Number(x.p.panels), audioOnly), 0))}?`)) return
+            onClick={async () => {
+              const total = toMake.reduce((t, x) => t + episodeCost(Number(x.p.panels), audioOnly), 0)
+              if (!(await confirmSpend(total, `Make ${toMake.length} part${toMake.length === 1 ? '' : 's'} (${panels} panels)`, true))) return
               act(() => projects.startQueue(id, audioOnly))
             }}
           >

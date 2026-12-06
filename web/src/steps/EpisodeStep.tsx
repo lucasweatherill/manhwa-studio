@@ -3,7 +3,7 @@ import { api, projects, type Status } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, CaptionToggle } from '../ui'
 import EpisodeView from './EpisodeView'
-import { approx, episodeCost } from '../costs'
+import { approx, confirmSpend, episodeCost } from '../costs'
 
 const TEST_PANELS = 5
 
@@ -59,12 +59,11 @@ export default function EpisodeStep(props: StepProps) {
   const freeVoice = status?.settings.voiceModel.endsWith(':free') ?? false
 
   async function start(mode: 'test' | 'full') {
-    if (mode === 'full') {
-      const msg =
-        `Make the full ${audioOnly ? 'narration (voice only)' : 'episode'}: ${full} ${audioOnly ? 'lines' : 'panels'}, about ${cost(full)}.` +
-        (freeVoice && full > 50 ? `\n\nThe free voice model allows about 50 recordings a day, so ${full} lines may stop part way.` : '')
-      if (!confirm(msg)) return
-    }
+    const n = mode === 'full' ? full : TEST_PANELS
+    const what =
+      `Make the ${mode === 'full' ? 'full' : 'test'} ${audioOnly ? 'narration (voice only)' : 'episode'}: ${n} ${audioOnly ? 'lines' : 'panels'}` +
+      (mode === 'full' && freeVoice && full > 50 ? ` (the free voice model allows about 50 recordings a day, so ${full} lines may stop part way)` : '')
+    if (!(await confirmSpend(episodeCost(n, audioOnly), what, mode === 'full'))) return
     setBusy(true)
     await run(() => projects.startEpisode(id, mode, audioOnly, newStory && ep?.mode === mode))
     setNewStory(false)

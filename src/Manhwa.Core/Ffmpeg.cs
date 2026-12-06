@@ -132,6 +132,33 @@ public sealed class Ffmpeg
             Path.GetFullPath(outFile),
         ], workDir);
 
+    /// <summary>Joins short voice clips (narrator and characters) into one MP3, with a short breath between them.</summary>
+    public async Task JoinClipsToMp3Async(IReadOnlyList<string> clips, string outFile, string workDir)
+    {
+        Directory.CreateDirectory(workDir);
+        var stamp = Guid.NewGuid().ToString("n")[..8];
+        var wavs = new List<string>();
+        var gap = Path.Combine(workDir, $"gap-{stamp}.wav");
+        await SilenceAsync(0.15, gap);
+        for (var i = 0; i < clips.Count; i++)
+        {
+            var wav = Path.Combine(workDir, $"clip-{stamp}-{i:00}.wav");
+            await ToWavAsync(clips[i], wav);
+            if (i > 0)
+            {
+                wavs.Add(gap);
+            }
+            wavs.Add(wav);
+        }
+        var joined = Path.Combine(workDir, $"joined-{stamp}.wav");
+        await ConcatAsync(wavs, joined);
+        await RunAsync(_ffmpeg, ["-y", "-hide_banner", "-loglevel", "error", "-i", joined, "-c:a", "libmp3lame", "-b:a", "192k", outFile]);
+        foreach (var f in wavs.Distinct().Append(joined).Append(Path.ChangeExtension(joined, ".concat.txt")))
+        {
+            try { File.Delete(f); } catch (IOException) { }
+        }
+    }
+
     /// <summary>The audio of any file (MP3 or MP4) as 48 kHz stereo WAV, for joining.</summary>
     public Task ToWavAsync(string input, string outWav) =>
         RunAsync(_ffmpeg, ["-y", "-hide_banner", "-loglevel", "error", "-i", input, "-vn", "-ar", "48000", "-ac", "2", outWav]);

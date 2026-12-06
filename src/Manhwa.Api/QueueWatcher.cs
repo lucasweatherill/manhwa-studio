@@ -1,3 +1,4 @@
+using Manhwa.Core;
 using Manhwa.Core.Studio;
 
 /// <summary>
@@ -22,6 +23,7 @@ internal sealed class QueueWatcher(IServiceProvider services, ILogger<QueueWatch
                                   p.Queue is { Status: "waiting", ResumeAt: { } at } && at <= DateTimeOffset.UtcNow;
                         if (due && !studio.QueueRunning(p.Id) && !studio.IsRunning(p.Id))
                         {
+                            SpendLedger.CurrentProject = p.Id;
                             log.LogInformation("Carrying on the part queue for {Title}", p.Title);
                             await studio.ResumeQueueAsync(p.Id, stoppingToken);
                         }

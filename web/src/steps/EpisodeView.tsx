@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { projects, type Episode, type EpisodePanel, type Project, type StoryArc } from '../api'
-import { approx, PER_PANEL } from '../costs'
+import { approx, confirmSpend, PER_PANEL } from '../costs'
 import { Button, inputClass, usd } from '../ui'
 
 export const statusLabel: Record<string, string> = {
@@ -192,6 +192,7 @@ function BeatCheck({
                       disabled={busy !== null}
                       title="Writes, draws and voices a few panels for this beat and slots them in where it belongs"
                       onClick={async () => {
+                        if (!(await confirmSpend(fillCost(r.n), 'Fill this beat'))) return
                         setBusy(`${r.n}-${k}`)
                         await run(() => projects.fillBeat(id, slot, r.n, k + 1))
                         setBusy(null)
@@ -289,6 +290,9 @@ function PanelCard(props: {
           <p className="text-xs text-green-700">✓ Characters checked{p.check.verdict === 'accepted' ? ' (you accepted it)' : ''}</p>
         )}
         {!editing && <p>{p.narration}</p>}
+        {!editing && (p.speakers?.length ?? 0) > 0 && (
+          <p className="text-xs text-indigo-700">Speaking: {p.speakers!.join(', ')}</p>
+        )}
         {!editing && !p.audioFile && ep.status === 'done' && (
           <p className="text-xs text-amber-700">Narration changed: recorded when you rebuild, or re-record it now.</p>
         )}
@@ -405,7 +409,9 @@ function CharacterCheck({ id, ep, run }: { id: string; ep: Episode; run: (action
             <Button
               variant="primary"
               disabled={working}
-              onClick={() => run(() => projects.redrawFlagged(id, slot))}
+              onClick={async () => {
+                if (await confirmSpend(flagged.length * PER_PANEL, `Redraw ${flagged.length} flagged panels`)) run(() => projects.redrawFlagged(id, slot))
+              }}
               title="Redraws each flagged panel with the problem as a correction, then checks it again"
             >
               Redraw {flagged.length} flagged (~{approx(flagged.length * PER_PANEL)})

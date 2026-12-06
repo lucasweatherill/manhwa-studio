@@ -3,6 +3,7 @@ import { api, type Status } from './api'
 import VoicesPage from './VoicesPage'
 import ProjectsPage from './ProjectsPage'
 import ProjectPage from './ProjectPage'
+import SpendingPage from './SpendingPage'
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash.replace(/^#\/?/, ''))
@@ -38,6 +39,7 @@ export default function App() {
         <nav className="flex gap-6">
           {nav('#/', 'Stories', route[0] === '' || route[0] === 'p')}
           {nav('#/voices', 'Voices', route[0] === 'voices')}
+          {nav('#/spending', 'Spending', route[0] === 'spending')}
         </nav>
       </header>
 
@@ -56,6 +58,8 @@ export default function App() {
       {status?.hasKey &&
         (route[0] === 'voices' ? (
           <VoicesPage />
+        ) : route[0] === 'spending' ? (
+          <SpendingPage />
         ) : route[0] === 'p' && route[1] ? (
           <ProjectPage key={route[1]} id={route[1]} step={route[2] ?? 'story'} />
         ) : (

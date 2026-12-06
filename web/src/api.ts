@@ -1,4 +1,9 @@
-export type Settings = { voiceModel: string; voice: string | null }
+export type Settings = {
+  voiceModel: string
+  voice: string | null
+  dailyCapUsd: number | null
+  confirmAboveUsd: number | null
+}
 export type Status = { hasKey: boolean; dataDir: string; settings: Settings }
 export type Voice = { id: string; name: string | null; details: string | null; hasSample: boolean }
 export type VoiceList = { model: string; sampleText: string; selected: string | null; voices: Voice[] }
@@ -57,6 +62,8 @@ export type Character = {
   outfit: string
   portraitFile: string | null
   portraitApproved: boolean
+  /** Voice for this character's quoted lines when character voices are on; null = the narrator says them. */
+  voice?: string | null
   outfits: Outfit[]
   poseSheetFile: string | null
   outfitSheetFile: string | null
@@ -85,6 +92,8 @@ export type EpisodePanel = {
   characters: string[]
   imagePrompt: string
   narration: string
+  /** Who says each quoted line in the narration, in order (character voices). */
+  speakers?: string[]
   imageFile: string | null
   audioFile: string | null
   part: number
@@ -175,12 +184,14 @@ export type Project = {
   queue: PartQueue | null
   review: ArcReview | null
   burnCaptions: boolean
+  characterVoices: boolean
   pronunciations: Pronunciation[]
   styles: StyleOption[]
   chosenStyle: number | null
   characters: Character[]
   episode: Episode | null
   spentUsd: number
+  budgetUsd: number | null
   fullPanelCount: number
   updatedAt: string
   previously?: Previously | null
@@ -200,6 +211,35 @@ export type StoryFields = Pick<Project, 'title' | 'genre' | 'content' | 'premise
 const P = (id: string) => `/api/projects/${encodeURIComponent(id)}`
 const post = <T,>(url: string, body: unknown = {}) => call<T>(url, { method: 'POST', body: JSON.stringify(body) })
 const put = <T,>(url: string, body: unknown) => call<T>(url, { method: 'PUT', body: JSON.stringify(body) })
+
+export type SpendRow = { name: string; cost: number; today: number; calls: number }
+export type StorySpend = {
+  id: string
+  title: string
+  budgetUsd: number | null
+  spent: number
+  today: number
+  byKind: Record<string, number>
+}
+export type Spending = {
+  today: number
+  week: number
+  dailyCapUsd: number | null
+  confirmAboveUsd: number | null
+  since: string
+  days: { day: string; cost: number }[]
+  byKind: SpendRow[]
+  byModel: SpendRow[]
+  stories: StorySpend[]
+  other: number
+}
+
+export const spending = {
+  get: () => call<Spending>('/api/spending'),
+  saveSettings: (dailyCapUsd: number | null, confirmAboveUsd: number | null) =>
+    put<Settings>('/api/spending/settings', { dailyCapUsd, confirmAboveUsd }),
+  setBudget: (id: string, budgetUsd: number | null) => put<Project>(`${P(id)}/budget`, { budgetUsd }),
+}
 
 export const projects = {
   list: () => call<ProjectSummary[]>('/api/projects'),
@@ -255,6 +295,7 @@ export const projects = {
   captions: (id: string, slot: number) => `${P(id)}/episode/${slot}/captions.srt`,
   finalCaptions: (id: string) => `${P(id)}/final/captions.srt`,
   setBurnCaptions: (id: string, burn: boolean) => put<Project>(`${P(id)}/captions`, { burn }),
+  setCharacterVoices: (id: string, enabled: boolean) => put<Project>(`${P(id)}/character-voices`, { enabled }),
   startSequel: (id: string) => post<Project>(`${P(id)}/sequel`),
   savePreviously: (id: string, recap: string, facts: string[]) => put<Project>(`${P(id)}/previously`, { recap, facts }),
   file: (id: string, name: string) => `${P(id)}/files/${encodeURIComponent(name)}`,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { projects, type Character, type Project, type Pronunciation } from '../api'
+import { api, projects, type Character, type Project, type Pronunciation, type VoiceList } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, Combo, Field, inputClass, SaveBadge, useAutosave } from '../ui'
 
@@ -402,6 +402,10 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
         ))}
       </div>
 
+      {cast.length > 0 && (
+        <VoicesSection project={project} cast={cast} edit={edit} run={run} />
+      )}
+
       <PronunciationSection project={project} setProject={setProject} run={run} />
 
       {cast.length > 0 && (
@@ -543,6 +547,120 @@ function PronunciationSection({ project, setProject, run }: StepProps) {
           Add word
         </Button>
       </div>
+    </section>
+  )
+}
+
+/** Main characters say their quoted lines in their own voices; the narrator reads the rest. */
+function VoicesSection({
+  project,
+  cast,
+  edit,
+  run,
+}: {
+  project: Project
+  cast: Character[]
+  edit: (i: number, patch: Partial<Character>) => void
+  run: StepProps['run']
+}) {
+  const [list, setList] = useState<VoiceList | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [playing, setPlaying] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const audio = useRef<HTMLAudioElement | null>(null)
+  const on = project.characterVoices
+
+  useEffect(() => {
+    if (!on || list) return
+    api.voices().then(setList).catch((e: Error) => setError(e.message))
+  }, [on, list])
+
+  useEffect(() => () => audio.current?.pause(), [])
+
+  async function listen(voiceId: string) {
+    audio.current?.pause()
+    if (playing === voiceId) return setPlaying(null)
+    setError(null)
+    setPlaying(voiceId)
+    try {
+      const v = list?.voices.find((x) => x.id === voiceId)
+      if (v && !v.hasSample) {
+        await api.recordSample(voiceId)
+        setList((l) => l && { ...l, voices: l.voices.map((x) => (x.id === voiceId ? { ...x, hasSample: true } : x)) })
+      }
+      const a = new Audio(api.sampleUrl(voiceId))
+      a.onended = () => setPlaying((n) => (n === voiceId ? null : n))
+      audio.current = a
+      await a.play()
+    } catch (e) {
+      setError(`Could not play the sample: ${(e as Error).message}`)
+      setPlaying(null)
+    }
+  }
+
+  async function toggle(enabled: boolean) {
+    setBusy(true)
+    await run(() => projects.setCharacterVoices(project.id, enabled))
+    setBusy(false)
+  }
+
+  const narrator = list?.selected
+  const name = (id: string) => list?.voices.find((v) => v.id === id)?.name ?? id
+  const voiced = cast.filter((c) => c.voice).length
+
+  return (
+    <section className="mt-8 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-semibold">Character voices</h3>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={on} disabled={busy} onChange={(e) => toggle(e.target.checked)} />
+          Main characters speak in their own voices
+        </label>
+      </div>
+      <p className="mb-3 text-sm text-slate-500">
+        When on, the writer gives characters with a voice an occasional short line in quotes (about one panel in three),
+        and that line is read in their voice while the narrator reads the rest. Each voiced line is an extra recording,
+        which counts toward the free voice model's daily limit. Applies to panels written after you switch it on; use
+        "Write it again" on a part to add dialogue to it.
+      </p>
+      {on && (
+        <>
+          {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
+          {!list && !error && <p className="text-sm text-slate-500">Loading voices...</p>}
+          {list && (
+            <div className="space-y-2">
+              {cast.map((c, i) => (
+                <div key={c.id} className="grid items-center gap-2 sm:grid-cols-[10rem_1fr_5rem]">
+                  <span className="truncate text-sm font-medium">{c.name || 'Unnamed'}</span>
+                  <select className={inputClass} value={c.voice ?? ''} onChange={(e) => edit(i, { voice: e.target.value || null })}>
+                    <option value="">No voice of their own (narrator reads their lines)</option>
+                    {list.voices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name ?? v.id}
+                        {v.id === narrator ? ' (the narrator)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <Button disabled={!c.voice} onClick={() => c.voice && listen(c.voice)}>
+                    {playing && playing === c.voice ? 'Stop' : 'Listen'}
+                  </Button>
+                </div>
+              ))}
+              {voiced === 0 && (
+                <p className="text-sm text-amber-700">Pick a voice for at least one character, or the narrator reads everything.</p>
+              )}
+              {cast.some((c) => c.voice && c.voice === narrator) && (
+                <p className="text-sm text-amber-700">
+                  A character shares the narrator's voice ({narrator && name(narrator)}), so their lines won't stand out.
+                </p>
+              )}
+              <p className="text-xs text-slate-500">
+                Voices from the Voices page ({list.model}). Choices save with the cast.
+              </p>
+            </div>
+          )}
+        </>
+      )}
     </section>
   )
 }

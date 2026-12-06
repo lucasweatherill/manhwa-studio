@@ -854,23 +854,22 @@ public sealed class StudioService(
     private async Task RecordNarrationAsync(string id, int part, List<EpisodePanel> panels)
     {
         var voiceSettings = settings.Load();
-        var pronunciations = (await Load(id, default)).Pronunciations;
+        var project = await Load(id, default);
         for (var i = 0; i < panels.Count; i++)
         {
             if (panels[i].AudioFile is { } done && File.Exists(store.FilePath(id, done)))
             {
                 continue; // already recorded for this story in this voice
             }
-            var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, Pronouncer.Apply(pronunciations, panels[i].Narration), voiceSettings.Voice));
             var file = $"{Prefix(part)}-voice-{i + 1:000}-{Stamp()}.mp3";
-            await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes);
+            var spent = await SpeakAsync(id, project, panels[i], voiceSettings, file, default);
             panels[i].AudioFile = file; // the video step reads the names from this list
             var n = i + 1;
             await Update(id, part, e =>
             {
                 e.Panels[n - 1].AudioFile = file;
                 e.Progress = $"Recording narration {n}/{panels.Count}";
-            }, speech.CostUsd ?? 0);
+            }, spent);
         }
     }
 
@@ -1173,18 +1172,54 @@ public sealed class StudioService(
     {
         var (p, _, panel) = await PanelFor(id, part, index, ct);
         var voiceSettings = settings.Load();
-        var speech = await WithRateLimitWait(() =>
-            client.SpeechAsync(voiceSettings.VoiceModel, Pronouncer.Apply(p.Pronunciations, panel.Narration), voiceSettings.Voice));
         var file = $"{Prefix(part)}-voice-{index + 1:000}-{Stamp()}.mp3";
-        await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes, ct);
+        var spent = await SpeakAsync(id, p, panel, voiceSettings, file, ct);
         return await store.UpdateAsync(id, x =>
         {
             var ep = GetEpisode(x, part)!;
             ep.Panels[index].AudioFile = file;
             ep.Edited = true;
-            ep.CostUsd += speech.CostUsd ?? 0;
-            x.SpentUsd += speech.CostUsd ?? 0;
+            ep.CostUsd += spent;
+            x.SpentUsd += spent;
         }, ct);
+    }
+
+    /// <summary>
+    /// Records one panel into <paramref name="file"/>: in the narrator's voice, or, with character voices on, the
+    /// narrator's stretches and each voiced character's quoted lines recorded separately and joined. Returns the cost.
+    /// </summary>
+    private async Task<decimal> SpeakAsync(string id, Project p, EpisodePanel panel, AppSettings voiceSettings, string file, CancellationToken ct)
+    {
+        var segments = CharacterVoices.Split(p, panel);
+        if (segments.Count == 1 && segments[0].Voice is null)
+        {
+            var one = await WithRateLimitWait(() =>
+                client.SpeechAsync(voiceSettings.VoiceModel, Pronouncer.Apply(p.Pronunciations, panel.Narration), voiceSettings.Voice, ct));
+            await File.WriteAllBytesAsync(store.FilePath(id, file), one.Bytes, ct);
+            return one.CostUsd ?? 0;
+        }
+        var work = Directory.CreateDirectory(Path.Combine(store.Folder(id), "work", "voices")).FullName;
+        var clips = new List<string>();
+        decimal cost = 0;
+        try
+        {
+            for (var k = 0; k < segments.Count; k++)
+            {
+                var s = segments[k];
+                var speech = await WithRateLimitWait(() =>
+                    client.SpeechAsync(voiceSettings.VoiceModel, Pronouncer.Apply(p.Pronunciations, s.Text), s.Voice ?? voiceSettings.Voice, ct));
+                var clip = Path.Combine(work, $"{Path.GetFileNameWithoutExtension(file)}-{k:00}.mp3");
+                await File.WriteAllBytesAsync(clip, speech.Bytes, ct);
+                clips.Add(clip);
+                cost += speech.CostUsd ?? 0;
+            }
+            await ffmpeg.JoinClipsToMp3Async(clips, store.FilePath(id, file), work);
+        }
+        finally
+        {
+            clips.ForEach(c => { try { File.Delete(c); } catch (IOException) { } });
+        }
+        return cost;
     }
 
     // ---------- Final video ----------
@@ -1971,11 +2006,9 @@ public sealed class StudioService(
         var voiceSettings = settings.Load();
         for (var k = 0; k < added.Count; k++)
         {
-            var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, Pronouncer.Apply(p.Pronunciations, added[k].Narration), voiceSettings.Voice));
             var file = $"{Prefix(slot)}-voice-fill-{Stamp()}-{k + 1}.mp3";
-            await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes, ct);
+            cost += await SpeakAsync(id, p, added[k], voiceSettings, file, ct);
             added[k].AudioFile = file;
-            cost += speech.CostUsd ?? 0;
         }
 
         return await store.UpdateAsync(id, y =>
@@ -2097,6 +2130,7 @@ public sealed class StudioService(
             Characters = (n?["characters"] as JsonArray ?? []).Select(Str).OfType<string>().ToList(),
             ImagePrompt = Str(n?["image_prompt"]) ?? "",
             Narration = Str(n?["narration"]) ?? "",
+            Speakers = (n?["speakers"] as JsonArray ?? []).Select(Str).OfType<string>().ToList(),
             Outfits = (n?["outfits"] as JsonObject ?? [])
                 .Select(kv => (kv.Key, Value: Str(kv.Value)))
                 .Where(kv => kv.Value is not null)
@@ -2114,7 +2148,7 @@ public sealed class StudioService(
         "keep outfits consistent within a scene and change them only when the story moves to a new time or place. " +
         "image_prompt: what is visible in the panel (setting, action, expressions, camera), in English, no dialogue, no text. " +
         $"narration: {Math.Max(8, p.WordsPerPanel - 3)} to {p.WordsPerPanel + 3} words of narration in this style: {Prompts.Narration(p.NarrationStyle)} " +
-        "in present tense, written to be read aloud. " + Prompts.NoFutureKnowledge + Prompts.Rules(p.Content);
+        "in present tense, written to be read aloud." + CharacterVoices.WriterRule(p) + " " + Prompts.NoFutureKnowledge + Prompts.Rules(p.Content);
 
     private static string StoryUser(Project p)
     {

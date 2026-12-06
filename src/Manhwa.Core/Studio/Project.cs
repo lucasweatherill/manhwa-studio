@@ -43,6 +43,12 @@ public sealed class Project
     /// <summary>Making every unfinished part in a row, pausing at the daily voice limit.</summary>
     public PartQueue? Queue { get; set; }
 
+    /// <summary>
+    /// Main characters speak short quoted lines in their own voices; the narrator reads the rest. Applies to panels
+    /// written after it is switched on.
+    /// </summary>
+    public bool CharacterVoices { get; set; }
+
     /// <summary>Burn captions into videos (they always come as an SRT file for YouTube too).</summary>
     public bool BurnCaptions { get; set; }
 
@@ -58,6 +64,9 @@ public sealed class Project
     /// <summary>Earlier versions of the arc, newest first, for undo.</summary>
     public List<StoryArc> ArcHistory { get; set; } = [];
     public decimal SpentUsd { get; set; }
+
+    /// <summary>Most to spend on this story, in dollars. Null means no budget.</summary>
+    public decimal? BudgetUsd { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
@@ -92,6 +101,9 @@ public sealed class Character
     public string Outfit { get; set; } = "";
     public string? PortraitFile { get; set; }
     public bool PortraitApproved { get; set; }
+
+    /// <summary>Voice id for this character's spoken lines when character voices are on; null means the narrator says them.</summary>
+    public string? Voice { get; set; }
 
     /// <summary>Extra outfits for the story's scenes (the everyday outfit is <see cref="Outfit"/>).</summary>
     public List<OutfitOption> Outfits { get; set; } = [];
@@ -261,6 +273,9 @@ public sealed class EpisodePanel
     public List<string> Characters { get; set; } = [];
     public string ImagePrompt { get; set; } = "";
     public string Narration { get; set; } = "";
+
+    /// <summary>Who says each quoted line in <see cref="Narration"/>, in order (character voices). Empty when nobody speaks.</summary>
+    public List<string> Speakers { get; set; } = [];
     public string? ImageFile { get; set; }
     public string? AudioFile { get; set; }
 

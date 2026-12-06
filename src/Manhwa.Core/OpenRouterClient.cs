@@ -43,6 +43,9 @@ public sealed class OpenRouterClient : IDisposable
 
     public void Dispose() => _http.Dispose();
 
+    /// <summary>Records every paid call and refuses calls over the daily cap or a story's budget. Optional.</summary>
+    public SpendLedger? Ledger { get; set; }
+
     public Task<ChatResult> ChatAsync(
         string model, string system, string user, JsonObject? extra = null, CancellationToken ct = default) =>
         ChatCoreAsync(model, system, JsonValue.Create(user), extra, ct);
@@ -78,6 +81,7 @@ public sealed class OpenRouterClient : IDisposable
             }
         }
 
+        Ledger?.Check(model);
         var sw = Stopwatch.StartNew();
         using var resp = await _http.PostAsync("chat/completions", AsJson(body), ct);
         var text = await resp.Content.ReadAsStringAsync(ct);
@@ -90,6 +94,7 @@ public sealed class OpenRouterClient : IDisposable
         var root = JsonNode.Parse(text) ?? throw new InvalidOperationException("Empty chat response.");
         var content = Str(root["choices"]?[0]?["message"]?["content"]) ?? "";
         var usage = root["usage"];
+        Ledger?.Record(userContent is JsonArray ? "vision" : "writing", model, Dec(usage?["cost"]));
         return new ChatResult(
             content,
             Int(usage?["prompt_tokens"]),
@@ -152,6 +157,7 @@ public sealed class OpenRouterClient : IDisposable
             body["input_references"] = refs;
         }
 
+        Ledger?.Check(model);
         var sw = Stopwatch.StartNew();
         var (status, text) = await PostAsync("images", body, ct);
 
@@ -192,6 +198,7 @@ public sealed class OpenRouterClient : IDisposable
             bytes = await plain.GetByteArrayAsync(url, ct);
         }
         sw.Stop();
+        Ledger?.Record("images", model, Dec(root["usage"]?["cost"]));
         return new ImageResult(bytes, mediaType, Dec(root["usage"]?["cost"]), sw.Elapsed);
     }
 
@@ -208,6 +215,7 @@ public sealed class OpenRouterClient : IDisposable
             body["voice"] = voice;
         }
 
+        Ledger?.Check(model);
         var sw = Stopwatch.StartNew();
         using var resp = await _http.PostAsync("audio/speech", AsJson(body), ct);
         var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
@@ -219,7 +227,10 @@ public sealed class OpenRouterClient : IDisposable
         }
 
         string? generationId = resp.Headers.TryGetValues("X-Generation-Id", out var ids) ? ids.FirstOrDefault() : null;
-        decimal? cost = generationId is null ? null : await TryGetGenerationCostAsync(generationId, ct);
+        decimal? cost = generationId is null || SpendLedger.IsFree(model)
+            ? null
+            : await TryGetGenerationCostAsync(generationId, ct);
+        Ledger?.Record("voice", model, cost ?? 0);
         return new SpeechResult(bytes, generationId, cost, sw.Elapsed);
     }
 
