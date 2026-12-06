@@ -52,6 +52,9 @@ public sealed class Project
     /// <summary>How the narrator says names and made-up words. Applied only to the text sent to the voice model.</summary>
     public List<Pronunciation> Pronunciations { get; set; } = [];
 
+    /// <summary>For a sequel ("Season 2"): what happened before, given to the planner and the writer. Null for a first season.</summary>
+    public Previously? Previously { get; set; }
+
     /// <summary>Earlier versions of the arc, newest first, for undo.</summary>
     public List<StoryArc> ArcHistory { get; set; } = [];
     public decimal SpentUsd { get; set; }

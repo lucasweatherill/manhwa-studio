@@ -136,6 +136,22 @@ projects.MapPost("/", async (NewProject req, ProjectStore store, CancellationTok
 projects.MapPost("/{id}/duplicate", (string id, ProjectStore store, CancellationToken ct) =>
     Handle(() => store.DuplicateAsync(id, ct)));
 
+// Season 2: a new story continuing this one (settings, styles, cast in their latest look, and a recap). No model call.
+projects.MapPost("/{id}/sequel", (string id, ProjectStore store, CancellationToken ct) =>
+    Handle(() => store.StartSequelAsync(id, ct)));
+
+// The sequel's "Previously" recap and facts, as edited by the creator.
+projects.MapPut("/{id}/previously", (string id, PreviouslyEdit req, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        if (p.Previously is not { } prev)
+        {
+            throw new InvalidOperationException("This story is not a sequel.");
+        }
+        prev.Recap = req.Recap?.Trim() ?? prev.Recap;
+        prev.Facts = req.Facts?.Select(f => f.Trim()).Where(f => f.Length > 0).ToList() ?? prev.Facts;
+    }, ct)));
+
 projects.MapGet("/{id}", async (string id, ProjectStore store, IServiceProvider sp, CancellationToken ct) =>
 {
     var p = await store.GetAsync(id, ct);
@@ -620,3 +636,5 @@ internal sealed record Approve(bool Approved);
 internal sealed record StartEpisode(string? Mode, bool? AudioOnly, bool? NewStory, int? Part);
 
 internal sealed record PronunciationSample(string? Text);
+
+internal sealed record PreviouslyEdit(string? Recap, List<string>? Facts);
