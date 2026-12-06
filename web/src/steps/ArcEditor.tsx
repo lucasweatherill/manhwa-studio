@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { projects, type ArcPart, type Episode, type Project, type StoryArc } from '../api'
+import { projects, type ArcPart, type Episode, type Project, type ReviewNote, type StoryArc } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, Field, SaveBadge, inputClass, useAutosave, usd } from '../ui'
 import { statusLabel } from './EpisodeView'
@@ -490,6 +490,8 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
             </div>
           </div>
 
+          <Editor project={project} arc={arc} busy={busy} act={act} />
+
           <MakeAllParts project={project} setProject={setProject} run={run} />
 
           <StoryBible project={project} setProject={setProject} run={run} />
@@ -797,6 +799,162 @@ function MakeAllParts({ project, run }: StepProps) {
               ` · ${project.partEpisodes[String(q.current)].progress}`}
             {q.status === 'waiting' && q.resumeAt && ` Next try at ${new Date(q.resumeAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}
           </p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const kindLabel: Record<string, string> = {
+  pacing: 'Pacing',
+  structure: 'Structure',
+  character: 'Character',
+  'setup-payoff': 'Setup and payoff',
+  stakes: 'Stakes',
+  clarity: 'Clarity',
+  other: 'Note',
+}
+
+/** Opus as a story editor: notes on the plan without changing it. Apply notes one at a time, together, or dismiss them. */
+function Editor(props: {
+  project: Project
+  arc: StoryArc
+  busy: string | null
+  act: (key: string, action: () => Promise<Project>) => Promise<boolean>
+}) {
+  const { project, arc, busy, act } = props
+  const id = project.id
+  const review = project.review
+  const [picked, setPicked] = useState<Record<string, boolean>>({})
+  const [showClosed, setShowClosed] = useState(false)
+  const open = review?.notes.filter((n) => n.state === 'open') ?? []
+  const closed = review?.notes.filter((n) => n.state !== 'open') ?? []
+  const chosen = open.filter((n) => picked[n.id])
+  const partLocked = (n: ReviewNote) => n.part > 0 && (arc.parts[n.part - 1]?.locked ?? false)
+  const noteText = (n: ReviewNote) => `${n.part > 0 ? `Part ${n.part}: ` : ''}${n.issue} Fix: ${n.suggestion}`
+
+  /** One note about one part revises just that part; anything else revises the whole outline with the notes as the brief. */
+  async function apply(notes: ReviewNote[], key: string) {
+    const parts = [...new Set(notes.map((n) => n.part))]
+    const onePart = parts.length === 1 && parts[0] > 0 && !partLocked(notes[0])
+    const ok = await act(key, async () => {
+      if (onePart) await projects.revisePart(id, parts[0] - 1, notes.map((n) => `${n.issue} Fix: ${n.suggestion}`).join('\n'))
+      else await projects.reviseArc(id, "Apply these notes from the story editor:\n" + notes.map(noteText).join('\n'))
+      return projects.setNoteStates(id, Object.fromEntries(notes.map((n) => [n.id, 'applied'])))
+    })
+    if (ok) setPicked({})
+  }
+  const setState = (n: ReviewNote, state: string) => act(`note-${n.id}`, () => projects.setNoteStates(id, { [n.id]: state }))
+
+  return (
+    <div className="mt-4 rounded-lg border border-slate-200 p-3 text-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-3xl">
+          <p className="font-semibold">Ask the editor</p>
+          <p className="text-slate-600">
+            Opus reads the whole plan as a story editor and points out slow stretches, a weak hook or midpoint, loose threads,
+            setups with no payoff and flat stakes. It changes nothing: you choose which notes to apply.
+          </p>
+        </div>
+        <Button
+          variant={review ? 'secondary' : 'primary'}
+          busy={busy === 'review'}
+          disabled={busy !== null}
+          onClick={() => act('review', () => projects.reviewArc(id))}
+        >
+          {review ? 'Review again' : 'Review my plan'} (~{approx(PLAN_COST.review)})
+        </Button>
+      </div>
+
+      {review && (
+        <div className="mt-3 space-y-2">
+          <p className="rounded-md bg-slate-50 p-2 text-slate-700">
+            {review.summary}{' '}
+            <span className="text-xs text-slate-500">
+              (reviewed {new Date(review.createdAt).toLocaleString()}; part numbers are as they were then)
+            </span>
+          </p>
+          {open.length === 0 && <p className="text-xs text-slate-500">No open notes.</p>}
+          {open.map((n) => (
+            <div
+              key={n.id}
+              className={`flex gap-3 rounded-md border p-2 ${n.severity === 'big' ? 'border-rose-200 bg-rose-50/50' : 'border-slate-200'}`}
+            >
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={picked[n.id] ?? false}
+                disabled={partLocked(n)}
+                onChange={(e) => setPicked({ ...picked, [n.id]: e.target.checked })}
+              />
+              <div className="flex-1">
+                <p className="text-xs font-medium text-slate-500">
+                  {n.severity === 'big' ? 'Big · ' : ''}
+                  {kindLabel[n.kind] ?? n.kind} · {n.part > 0 ? `Part ${n.part}${arc.parts[n.part - 1] ? `: ${arc.parts[n.part - 1].title}` : ''}` : 'Whole story'}
+                  {partLocked(n) && ' 🔒'}
+                </p>
+                <p>{n.issue}</p>
+                <p className="text-slate-600">
+                  <b>Suggestion:</b> {n.suggestion}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-col gap-1">
+                <Button
+                  variant="secondary"
+                  busy={busy === `apply-${n.id}`}
+                  disabled={busy !== null || partLocked(n)}
+                  title={
+                    partLocked(n)
+                      ? `Part ${n.part} is locked. Unlock it to apply this note.`
+                      : n.part > 0
+                      ? `Revises part ${n.part} only (~${approx(PLAN_COST.revisePart)})`
+                      : `Revises the outline around it (~${approx(PLAN_COST.revise)}); locked parts stay as they are`
+                  }
+                  onClick={() => apply([n], `apply-${n.id}`)}
+                >
+                  Apply
+                </Button>
+                <Button variant="ghost" disabled={busy !== null} onClick={() => setState(n, 'dismissed')}>
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          ))}
+          {open.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                busy={busy === 'apply-picked'}
+                disabled={busy !== null || chosen.length === 0}
+                onClick={() => apply(chosen, 'apply-picked')}
+              >
+                Apply {chosen.length || ''} selected together
+              </Button>
+              <span className="text-xs text-slate-500">
+                Notes about one part revise just that part; a mix revises the outline in one pass. Undo brings back the old plan.
+              </span>
+            </div>
+          )}
+          {closed.length > 0 && (
+            <div>
+              <button className="text-xs text-indigo-700 hover:underline" onClick={() => setShowClosed(!showClosed)}>
+                {showClosed ? 'Hide' : 'Show'} {closed.length} applied or dismissed
+              </button>
+              {showClosed && (
+                <ul className="mt-1 space-y-1">
+                  {closed.map((n) => (
+                    <li key={n.id} className="flex items-center gap-2 text-xs text-slate-500">
+                      <span className="w-16">{n.state === 'applied' ? '✓ Applied' : 'Dismissed'}</span>
+                      <span className="flex-1">{noteText(n)}</span>
+                      <button className="text-indigo-700 hover:underline" onClick={() => setState(n, 'open')}>
+                        Reopen
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

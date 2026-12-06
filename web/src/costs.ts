@@ -4,6 +4,7 @@ export const PLAN_COST = {
   draft: 0.05, // brief outline of the whole story
   revise: 0.05, // whole outline rewritten from notes
   revisePart: 0.02, // one part rewritten
+  review: 0.06, // the editor reads the whole plan and gives notes
   detail: (parts: number) => 0.01 + parts * 0.015, // summary, beats and hook per part
 }
 // Per panel: FLUX 1K image (fast $0.0075, quality $0.015) plus a share of the GLM story call.

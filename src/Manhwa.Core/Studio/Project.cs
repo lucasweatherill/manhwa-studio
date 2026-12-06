@@ -43,6 +43,9 @@ public sealed class Project
     /// <summary>Making every unfinished part in a row, pausing at the daily voice limit.</summary>
     public PartQueue? Queue { get; set; }
 
+    /// <summary>The editor's latest notes on the outline. Advice only: nothing changes until the creator applies a note.</summary>
+    public ArcReview? Review { get; set; }
+
     /// <summary>Earlier versions of the arc, newest first, for undo.</summary>
     public List<StoryArc> ArcHistory { get; set; } = [];
     public decimal SpentUsd { get; set; }
@@ -301,4 +304,31 @@ public sealed class PartQueue
     public string Message { get; set; } = "";
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? FinishedAt { get; set; }
+}
+
+public sealed class ArcReview
+{
+    public string Summary { get; set; } = "";
+    public List<ReviewNote> Notes { get; set; } = [];
+    public decimal CostUsd { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class ReviewNote
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+
+    /// <summary>The part (1-based) the note is about, or 0 for the whole story.</summary>
+    public int Part { get; set; }
+
+    /// <summary>pacing, structure, character, setup-payoff, stakes, clarity, other.</summary>
+    public string Kind { get; set; } = "other";
+
+    /// <summary>big or small.</summary>
+    public string Severity { get; set; } = "small";
+    public string Issue { get; set; } = "";
+    public string Suggestion { get; set; } = "";
+
+    /// <summary>open, applied, dismissed.</summary>
+    public string State { get; set; } = "open";
 }

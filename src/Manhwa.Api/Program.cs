@@ -307,6 +307,21 @@ projects.MapPost("/{id}/arc/restore", (string id, RestoreArc req, ProjectStore s
 projects.MapPost("/{id}/arc/parts/{index:int}/revise", (string id, int index, ArcNote req, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.RevisePartAsync(id, index, req.Note ?? "", ct)));
 
+projects.MapPost("/{id}/arc/review", (string id, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.ReviewArcAsync(id, ct)));
+
+projects.MapPut("/{id}/arc/review/notes", (string id, NoteStates req, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        foreach (var n in p.Review?.Notes ?? [])
+        {
+            if (req.States?.TryGetValue(n.Id, out var state) == true && state is "open" or "applied" or "dismissed")
+            {
+                n.State = state;
+            }
+        }
+    }, ct)));
+
 projects.MapPost("/{id}/arc/fit", (string id, ProjectStore store, CancellationToken ct) => Handle(async () =>
     await store.UpdateAsync(id, p =>
     {
@@ -495,6 +510,7 @@ internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);
 internal sealed record NewProject(string? Title);
 
 internal sealed record ArcNote(string? Note);
+internal sealed record NoteStates(Dictionary<string, string>? States);
 internal sealed record FillBeat(int Part, int Beat);
 internal sealed record BibleFacts(List<string>? Facts);
 internal sealed record PanelEdit(string? Narration, string? ImagePrompt);

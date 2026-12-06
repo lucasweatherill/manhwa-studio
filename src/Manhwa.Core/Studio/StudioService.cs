@@ -525,6 +525,65 @@ public sealed class StudioService(
         }, ct);
     }
 
+    /// <summary>
+    /// The editor: Opus reads the whole plan and gives notes (slow stretches, a weak midpoint, loose threads, setups with no
+    /// payoff, flat stakes) without changing anything. The creator chooses which notes to apply.
+    /// </summary>
+    public async Task<Project> ReviewArcAsync(string id, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var arc = p.Arc ?? throw new InvalidOperationException("Plan an outline first.");
+        var total = arc.Parts.Sum(x => x.Panels);
+        var mins = total * p.WordsPerPanel / 150.0;
+        var at = 0;
+        var plan = string.Join("\n", arc.Parts.Select((x, i) =>
+        {
+            var start = at;
+            at += x.Panels;
+            return $"Part {i + 1}: {x.Title} ({x.Panels} panels, {x.Pace} pace, about minute {start * p.WordsPerPanel / 150.0:0} " +
+                   $"to {at * p.WordsPerPanel / 150.0:0}){(x.Locked ? " [locked by the creator]" : "")}. {OutlineOf(x)}" +
+                   (x.Summary.Length > 0 ? $"\n  Summary: {x.Summary}" : "") +
+                   (x.Beats.Length > 0 ? $"\n  Beats: {x.Beats.Replace("\n", "; ")}" : "") +
+                   (x.EndsOn.Length > 0 ? $"\n  Ends on: {x.EndsOn}" : "");
+        }));
+        var looks = string.Concat(p.Characters.SelectMany(c => c.Stages.Select(st =>
+            $"\n- From part {st.FromPart}, {c.Name}: {st.Label} ({st.Changes})")));
+        var system =
+            "You are a sharp, experienced story editor for a manhwa recap YouTube channel, where viewer retention is everything. " +
+            "Review the creator's plan and give notes. Do NOT rewrite the plan. Look for: a slow or saggy stretch; a weak or " +
+            "missing hook in the first minute; a soft midpoint; a climax that comes too early or too late; setups that are never " +
+            "paid off and payoffs with no setup; loose threads; characters who vanish or change without reason; flat or unclear " +
+            "stakes; parts too long or short for what they carry; repetition; and anything confusing. Be specific: name parts " +
+            "and beats. Only real problems, most important first; it is fine to say a part works. Reply with one JSON object " +
+            "only, no markdown: {\"summary\": string, \"notes\": [{\"part\": number or 0, \"kind\": \"pacing\"|\"structure\"|" +
+            "\"character\"|\"setup-payoff\"|\"stakes\"|\"clarity\"|\"other\", \"severity\": \"big\"|\"small\", " +
+            "\"issue\": string, \"suggestion\": string}]}. summary: 2 or 3 sentences on what works and the biggest risk. " +
+            "part: the 1-based part the note is about, or 0 for the whole story. issue: one or two sentences. suggestion: a " +
+            "concrete fix written as an instruction a writer could follow, one or two sentences. 3 to 10 notes. " +
+            "Respect locked parts: suggest changes around them, not to them. " + Prompts.Rules(p.Content);
+        var user = $"{StoryBrief(p)}\n\nLength: {arc.Parts.Count} parts, {total} panels, about {mins:0} minutes.\n" +
+                   $"Logline: {arc.Logline}\nPacing plan: {arc.Pacing}\n\nPLAN\n{plan}\n\nEnding: {arc.Ending}" +
+                   (looks.Length > 0 ? $"\n\nPlanned changes in looks:{looks}" : "");
+        var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel, maxTokens: 4000);
+        var notes = (json["notes"] as JsonArray ?? []).Select(n => new ReviewNote
+        {
+            Part = Math.Clamp(Int(n?["part"]) ?? 0, 0, arc.Parts.Count),
+            Kind = Str(n?["kind"]) ?? "other",
+            Severity = Str(n?["severity"]) == "big" ? "big" : "small",
+            Issue = Str(n?["issue"]) ?? "",
+            Suggestion = Str(n?["suggestion"]) ?? "",
+        }).Where(n => n.Issue.Length > 0).ToList();
+        if (notes.Count == 0 && Str(json["summary"]) is null)
+        {
+            throw new InvalidOperationException("The editor returned no notes. Try again.");
+        }
+        return await store.UpdateAsync(id, x =>
+        {
+            x.Review = new ArcReview { Summary = Str(json["summary"]) ?? "", Notes = notes, CostUsd = cost };
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
     /// <summary>Keeps the current arc in the history before it is replaced, so it can be restored.</summary>
     public static void Snapshot(Project x, string label)
     {

@@ -105,6 +105,16 @@ export type Episode = {
   isRunning: boolean
   edited: boolean
 }
+export type ReviewNote = {
+  id: string
+  part: number
+  kind: string
+  severity: 'big' | 'small'
+  issue: string
+  suggestion: string
+  state: 'open' | 'applied' | 'dismissed'
+}
+export type ArcReview = { summary: string; notes: ReviewNote[]; costUsd: number; createdAt: string }
 export type PartQueue = {
   status: 'running' | 'waiting' | 'done' | 'stopped' | 'failed'
   audioOnly: boolean
@@ -154,6 +164,7 @@ export type Project = {
   final: FinalCut | null
   bible: Record<string, string[]>
   queue: PartQueue | null
+  review: ArcReview | null
   styles: StyleOption[]
   chosenStyle: number | null
   characters: Character[]
@@ -211,6 +222,8 @@ export const projects = {
   fillBeat: (id: string, slot: number, part: number, beat: number) => post<Project>(`${P(id)}/episode/${slot}/fill`, { part, beat }),
   saveBible: (id: string, part: number, facts: string[]) => put<Project>(`${P(id)}/bible/${part}`, { facts }),
   collectBible: (id: string, part: number) => post<Project>(`${P(id)}/bible/${part}/collect`),
+  reviewArc: (id: string) => post<Project>(`${P(id)}/arc/review`),
+  setNoteStates: (id: string, states: Record<string, string>) => put<Project>(`${P(id)}/arc/review/notes`, { states }),
   startQueue: (id: string, audioOnly: boolean) => post<Project>(`${P(id)}/queue`, { audioOnly }),
   resumeQueue: (id: string) => post<Project>(`${P(id)}/queue/resume`),
   stopQueue: (id: string) => post<Project>(`${P(id)}/queue/stop`),
