@@ -1,0 +1,458 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Manhwa.Core.Studio;
+
+public sealed record StudioModels(
+    string StoryModel = "z-ai/glm-5.3",
+    string StoryReasoningEffort = "low",
+    string ImageModel = "black-forest-labs/flux-3-1-image");
+
+/// <summary>All generation steps: style samples, cast, portraits, and the episode pipeline.</summary>
+public sealed class StudioService(
+    OpenRouterClient client,
+    ProjectStore store,
+    AppSettingsStore settings,
+    Ffmpeg ffmpeg,
+    StudioModels models)
+{
+    public const int MaxCharacters = 10;
+    public const int TestPanels = 5;
+
+    private readonly ConcurrentDictionary<string, Task> _episodes = new();
+
+    // ---------- Art style ----------
+
+    public async Task<Project> SuggestStylesAsync(string id, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        RequirePremise(p);
+        const string system =
+            "You are the art director for a manhwa YouTube channel. Reply with one JSON object only, no markdown: " +
+            "{\"key_scene\": string, \"styles\": [{\"name\": string, \"pitch\": string, \"prompt\": string}]} with exactly 4 styles. " +
+            "key_scene: one vivid, calm visual moment from the premise (setting and mood, no violence), one sentence for an image model. " +
+            "styles: 4 clearly different art directions that suit the theme. name: 2 to 4 words. pitch: one short sentence for the creator. " +
+            "prompt: a complete art-style description for an image model in 30 to 50 words: line work, colour palette, lighting, " +
+            "rendering (cel-shaded, painterly, ink-heavy...), mood, and the manhwa or manga look it resembles. No characters, no plot. " +
+            Prompts.ContentRules;
+        var user = $"Title: {p.Title}\nGenre: {p.Genre}\nNarration style: {p.NarrationStyle}\nPremise: {p.Premise}";
+        var (json, cost) = await ChatJsonAsync(system, user, ct);
+
+        var styles = (json["styles"] as JsonArray ?? [])
+            .Select(s => new StyleOption
+            {
+                Name = Str(s?["name"]) ?? "Style",
+                Pitch = Str(s?["pitch"]) ?? "",
+                Prompt = Str(s?["prompt"]) ?? "",
+            })
+            .Where(s => s.Prompt.Length > 0)
+            .Take(4)
+            .ToList();
+        if (styles.Count == 0)
+        {
+            throw new InvalidOperationException("The story model returned no styles. Try again.");
+        }
+        return await store.UpdateAsync(id, x =>
+        {
+            x.KeyScene = Str(json["key_scene"]) ?? x.Premise;
+            x.Styles = styles;
+            x.ChosenStyle = null;
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
+    public async Task<Project> DrawStyleSampleAsync(string id, int index, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var style = index >= 0 && index < p.Styles.Count ? p.Styles[index] : throw new ArgumentException("No such style.");
+        var prompt = $"{style.Prompt}. Scene: {p.KeyScene ?? p.Premise}. {Prompts.ImageGuard}";
+        var img = await client.ImageAsync(models.ImageModel, prompt, "16:9", "1K", "low", null, ct);
+        var file = $"style-{index}-{Stamp()}.png";
+        await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
+        return await store.UpdateAsync(id, x =>
+        {
+            x.Styles[index].SampleFile = file;
+            x.SpentUsd += img.CostUsd;
+        }, ct);
+    }
+
+    // ---------- Characters ----------
+
+    public async Task<Project> SuggestCastAsync(string id, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        RequirePremise(p);
+        var room = MaxCharacters - p.Characters.Count;
+        if (room <= 0)
+        {
+            throw new InvalidOperationException($"This story already has {MaxCharacters} main characters.");
+        }
+        var system =
+            "You are a manhwa story planner. Reply with one JSON object only, no markdown: {\"characters\": [{\"name\": string, " +
+            "\"role\": string, \"sex\": \"Male\"|\"Female\", \"age\": number, \"race\": string, \"hair_colour\": string, " +
+            "\"eye_colour\": string, \"height_cm\": number, \"body_style\": \"Petite\"|\"Slim\"|\"Average\"|\"Athletic\"|\"Muscular\"|\"Stocky\"|\"Heavy-set\", " +
+            "\"traits\": string, \"outfit\": string}]}. " +
+            $"Propose 3 to {Math.Min(5, room)} main characters that the story needs. " +
+            "outfit: their everyday clothing, designed from the story's setting, era, climate and genre, in one phrase. " +
+            "traits: 2 to 4 short visual or personality tags. " + Prompts.ContentRules;
+        var existing = p.Characters.Count == 0 ? "none" : string.Join("; ", p.Characters.Select(c => c.Describe()));
+        var user = $"Title: {p.Title}\nGenre: {p.Genre}\nPremise: {p.Premise}\nCharacters already defined: {existing}";
+        var (json, cost) = await ChatJsonAsync(system, user, ct);
+
+        var suggested = (json["characters"] as JsonArray ?? []).Select(c => new Character
+        {
+            Name = Str(c?["name"]) ?? "Unnamed",
+            Role = Str(c?["role"]) ?? "Main character",
+            Sex = Str(c?["sex"]) ?? "Male",
+            Age = Int(c?["age"]) ?? 25,
+            Race = Str(c?["race"]) ?? "East Asian",
+            HairColour = Str(c?["hair_colour"]) ?? "Black",
+            EyeColour = Str(c?["eye_colour"]) ?? "Brown",
+            HeightCm = Math.Clamp(Int(c?["height_cm"]) ?? 175, 140, 210),
+            BodyStyle = Str(c?["body_style"]) ?? "Average",
+            Traits = Str(c?["traits"]) ?? "",
+            Outfit = Str(c?["outfit"]) ?? "",
+        }).ToList();
+
+        return await store.UpdateAsync(id, x =>
+        {
+            foreach (var c in suggested)
+            {
+                if (x.Characters.Count < MaxCharacters &&
+                    !x.Characters.Any(e => e.Name.Equals(c.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    x.Characters.Add(c);
+                }
+            }
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
+    public async Task<Project> DrawPortraitAsync(string id, string characterId, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var style = p.Style ?? throw new InvalidOperationException("Choose an art style first.");
+        var c = p.Characters.FirstOrDefault(x => x.Id == characterId) ?? throw new KeyNotFoundException("No such character.");
+        decimal cost = 0;
+
+        if (string.IsNullOrWhiteSpace(c.Outfit))
+        {
+            var (json, outfitCost) = await ChatJsonAsync(
+                "Reply with one JSON object only: {\"outfit\": string}. Design this character's everyday outfit from the story's " +
+                "setting, era, climate and genre, in one phrase. " + Prompts.ContentRules,
+                $"Genre: {p.Genre}\nPremise: {p.Premise}\nCharacter: {c.Describe()}, role: {c.Role}", ct);
+            c.Outfit = Str(json["outfit"]) ?? "";
+            cost += outfitCost;
+        }
+
+        var refs = style.SampleFile is { } sample ? new List<string> { await DataUrl(id, sample, ct) } : null;
+        var prompt =
+            $"{style.Prompt}. Character reference portrait of {c.Describe()}. Upper body, facing the viewer, neutral expression, " +
+            $"plain light grey background, drawn in the same art style as the reference image. {Prompts.ImageGuard}";
+        var img = await client.ImageAsync(models.ImageModel, prompt, "3:4", "1K", "low", refs, ct);
+        var file = $"portrait-{c.Id}-{Stamp()}.png";
+        await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
+        cost += img.CostUsd;
+
+        return await store.UpdateAsync(id, x =>
+        {
+            if (x.Characters.FirstOrDefault(y => y.Id == characterId) is { } target)
+            {
+                target.Outfit = c.Outfit;
+                target.PortraitFile = file;
+                target.PortraitApproved = false;
+            }
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
+    // ---------- Episode ----------
+
+    public bool IsRunning(string id) => _episodes.TryGetValue(id, out var t) && !t.IsCompleted;
+
+    public async Task<Project> StartEpisodeAsync(string id, string mode, CancellationToken ct = default)
+    {
+        if (IsRunning(id))
+        {
+            throw new InvalidOperationException("An episode is already being made for this story.");
+        }
+        var p = await Load(id, ct);
+        RequirePremise(p);
+        if (p.Style is null)
+        {
+            throw new InvalidOperationException("Choose an art style first.");
+        }
+        var panelCount = mode == "full" ? p.FullPanelCount : TestPanels;
+        var updated = await store.UpdateAsync(id, x => x.Episode = new Episode
+        {
+            Mode = mode == "full" ? "full" : "test",
+            Status = "story",
+            Progress = "Writing the story",
+            PanelCount = panelCount,
+        }, ct);
+        _episodes[id] = Task.Run(() => RunEpisodeAsync(id, panelCount));
+        return updated;
+    }
+
+    private async Task RunEpisodeAsync(string id, int panelCount)
+    {
+        try
+        {
+            var p = await Load(id, default);
+            var style = p.Style!;
+
+            // 1. Story
+            var system =
+                "You are a manhwa story planner and narrator for a YouTube recap channel. Reply with one JSON object only, no markdown: " +
+                "{\"title\": string, \"panels\": [{\"shot\": \"wide\"|\"medium\"|\"close-up\", \"characters\": [string], " +
+                "\"image_prompt\": string, \"narration\": string}]}. " +
+                $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. " +
+                "characters: names of the defined characters visible in the panel (max 4, can be empty). " +
+                "image_prompt: what is visible in the panel (setting, action, expressions, camera), in English, no dialogue, no text. " +
+                $"narration: {Math.Max(8, p.WordsPerPanel - 3)} to {p.WordsPerPanel + 3} words of {p.NarrationStyle.ToLowerInvariant()} narration " +
+                "in present tense, written to be read aloud. " + Prompts.ContentRules;
+            var cast = p.Characters.Count == 0
+                ? "No predefined characters."
+                : string.Join("\n", p.Characters.Select(c => $"- {c.Describe()} (role: {c.Role})"));
+            var user = $"Title: {p.Title}\nGenre: {p.Genre}\nPremise: {p.Premise}\nMain characters:\n{cast}";
+            var (json, storyCost) = await ChatJsonAsync(system, user, default);
+
+            var panels = (json["panels"] as JsonArray ?? []).Select(n => new EpisodePanel
+            {
+                Shot = Str(n?["shot"]) ?? "medium",
+                Characters = (n?["characters"] as JsonArray ?? []).Select(Str).OfType<string>().ToList(),
+                ImagePrompt = Str(n?["image_prompt"]) ?? "",
+                Narration = Str(n?["narration"]) ?? "",
+            }).Where(x => x.Narration.Length > 0).ToList();
+            if (panels.Count == 0)
+            {
+                throw new InvalidOperationException("The story model returned no panels.");
+            }
+            await Update(id, e =>
+            {
+                e.Title = Str(json["title"]) ?? p.Title;
+                e.Panels = panels;
+                e.PanelCount = panels.Count;
+                e.Status = "images";
+                e.Progress = $"Drawing panels 0/{panels.Count}";
+            }, storyCost);
+
+            // 2. Panels: up to 3 at a time. Style sample + portraits of the characters in the panel as references.
+            var styleRef = style.SampleFile is { } s ? await DataUrl(id, s, default) : null;
+            var portraitRefs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in p.Characters.Where(c => c.PortraitFile is not null))
+            {
+                portraitRefs[c.Name] = await DataUrl(id, c.PortraitFile!, default);
+            }
+            var drawn = 0;
+            using var gate = new SemaphoreSlim(3);
+            await Task.WhenAll(panels.Select(async (panel, i) =>
+            {
+                await gate.WaitAsync();
+                try
+                {
+                    var inPanel = p.Characters
+                        .Where(c => panel.Characters.Any(n => n.Contains(c.Name, StringComparison.OrdinalIgnoreCase) ||
+                                                              c.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))
+                        .Take(4)
+                        .ToList();
+                    var refs = new List<string>();
+                    if (styleRef is not null)
+                    {
+                        refs.Add(styleRef);
+                    }
+                    refs.AddRange(inPanel.Where(c => portraitRefs.ContainsKey(c.Name)).Select(c => portraitRefs[c.Name]));
+                    var who = inPanel.Count == 0
+                        ? ""
+                        : " Characters: " + string.Join("; ", inPanel.Select(c => c.Describe())) +
+                          ". Each character must match their reference portrait.";
+                    var prompt = $"{style.Prompt}. {panel.Shot} shot. {panel.ImagePrompt}.{who} {Prompts.ImageGuard}";
+                    var quality = inPanel.Count >= 2 ? "high" : "low";
+                    var img = await WithRetry(() => client.ImageAsync(models.ImageModel, prompt, "16:9", "1K", quality, refs));
+                    var file = $"ep-panel-{i + 1:000}.png";
+                    await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes);
+                    var done = Interlocked.Increment(ref drawn);
+                    await Update(id, e =>
+                    {
+                        e.Panels[i].ImageFile = file;
+                        e.Progress = $"Drawing panels {done}/{panels.Count}";
+                    }, img.CostUsd);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }));
+
+            // 3. Narration, one line per panel, in the voice chosen on the Voices page.
+            var voiceSettings = settings.Load();
+            await Update(id, e => { e.Status = "voice"; e.Progress = $"Recording narration 0/{panels.Count}"; }, 0);
+            for (var i = 0; i < panels.Count; i++)
+            {
+                var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, panels[i].Narration, voiceSettings.Voice));
+                var file = $"ep-voice-{i + 1:000}.mp3";
+                await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes);
+                var n = i + 1;
+                await Update(id, e =>
+                {
+                    e.Panels[n - 1].AudioFile = file;
+                    e.Progress = $"Recording narration {n}/{panels.Count}";
+                }, speech.CostUsd ?? 0);
+            }
+
+            // 4. Video
+            await Update(id, e => { e.Status = "video"; e.Progress = "Rendering the 1080p video"; }, 0);
+            var work = Directory.CreateDirectory(Path.Combine(store.Folder(id), "work")).FullName;
+            var clips = new List<string>();
+            var waves = new List<string>();
+            for (var i = 0; i < panels.Count; i++)
+            {
+                var seconds = await ffmpeg.GetDurationSecondsAsync(store.FilePath(id, $"ep-voice-{i + 1:000}.mp3")) + 0.4;
+                var clip = Path.Combine(work, $"clip{i + 1:000}.mp4");
+                var wav = Path.Combine(work, $"audio{i + 1:000}.wav");
+                await ffmpeg.StillToClipAsync(store.FilePath(id, $"ep-panel-{i + 1:000}.png"), seconds, clip);
+                await ffmpeg.PadAudioAsync(store.FilePath(id, $"ep-voice-{i + 1:000}.mp3"), seconds, wav);
+                clips.Add(clip);
+                waves.Add(wav);
+                var n = i + 1;
+                await Update(id, e => e.Progress = $"Rendering the 1080p video {n}/{panels.Count}", 0);
+            }
+            var video = Path.Combine(work, "video.mp4");
+            var audio = Path.Combine(work, "narration.wav");
+            await ffmpeg.ConcatAsync(clips, video);
+            await ffmpeg.ConcatAsync(waves, audio);
+            var output = $"episode-{Stamp()}.mp4";
+            await ffmpeg.MuxAsync(video, audio, store.FilePath(id, output));
+            var length = await ffmpeg.GetDurationSecondsAsync(store.FilePath(id, output));
+
+            await Update(id, e =>
+            {
+                e.VideoFile = output;
+                e.VideoSeconds = length;
+                e.Status = "done";
+                e.Progress = "Done";
+                e.FinishedAt = DateTimeOffset.UtcNow;
+            }, 0);
+        }
+        catch (Exception ex)
+        {
+            await Update(id, e =>
+            {
+                e.Status = "failed";
+                e.Error = ex.Message;
+                e.FinishedAt = DateTimeOffset.UtcNow;
+            }, 0);
+        }
+    }
+
+    // ---------- Helpers ----------
+
+    private Task Update(string id, Action<Episode> change, decimal cost) =>
+        store.UpdateAsync(id, p =>
+        {
+            if (p.Episode is { } e)
+            {
+                change(e);
+                e.CostUsd += cost;
+            }
+            p.SpentUsd += cost;
+        });
+
+    private async Task<(JsonNode Json, decimal Cost)> ChatJsonAsync(string system, string user, CancellationToken ct)
+    {
+        var extra = new JsonObject { ["reasoning"] = new JsonObject { ["effort"] = models.StoryReasoningEffort } };
+        var result = await client.ChatAsync(models.StoryModel, system, user, extra, ct);
+        var text = result.Content;
+        var start = text.IndexOf('{');
+        var end = text.LastIndexOf('}');
+        if (start < 0 || end <= start)
+        {
+            throw new InvalidOperationException("The story model did not return JSON. Try again.");
+        }
+        try
+        {
+            var node = JsonNode.Parse(text[start..(end + 1)], documentOptions: new JsonDocumentOptions
+            {
+                AllowTrailingCommas = true,
+                CommentHandling = JsonCommentHandling.Skip,
+            });
+            return (node ?? new JsonObject(), result.CostUsd);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"The story model returned invalid JSON ({ex.Message}). Try again.");
+        }
+    }
+
+    private static async Task<T> WithRetry<T>(Func<Task<T>> action)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await action();
+            }
+            catch (OpenRouterException ex) when (attempt < 3 && (ex.Status == 429 || ex.Status >= 500))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5 * attempt));
+            }
+        }
+    }
+
+    /// <summary>Free models allow 20 requests a minute; wait out a 429 up to 3 times.</summary>
+    private static async Task<T> WithRateLimitWait<T>(Func<Task<T>> action)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await action();
+            }
+            catch (OpenRouterException ex) when (attempt <= 3 && (ex.Status == 429 || ex.Status >= 500))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(ex.Status == 429 ? 65 : 5));
+            }
+        }
+    }
+
+    private async Task<Project> Load(string id, CancellationToken ct) =>
+        await store.GetAsync(id, ct) ?? throw new KeyNotFoundException($"Project {id} not found.");
+
+    private async Task<string> DataUrl(string id, string file, CancellationToken ct)
+    {
+        var bytes = await File.ReadAllBytesAsync(store.FilePath(id, file), ct);
+        var mime = file.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ? "image/jpeg" : "image/png";
+        return $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
+    }
+
+    private static void RequirePremise(Project p)
+    {
+        if (string.IsNullOrWhiteSpace(p.Premise))
+        {
+            throw new InvalidOperationException("Write the story premise first.");
+        }
+    }
+
+    private static string Stamp() => DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+
+    private static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    private static int? Int(JsonNode? n)
+    {
+        if (n is not JsonValue v)
+        {
+            return null;
+        }
+        if (v.TryGetValue<int>(out var i))
+        {
+            return i;
+        }
+        if (v.TryGetValue<double>(out var d))
+        {
+            return (int)Math.Round(d);
+        }
+        return v.TryGetValue<string>(out var s) && int.TryParse(s, out var parsed) ? parsed : null;
+    }
+}

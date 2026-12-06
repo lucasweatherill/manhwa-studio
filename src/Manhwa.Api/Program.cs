@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Manhwa.Core;
+using Manhwa.Core.Studio;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 
@@ -17,7 +18,15 @@ if (!string.IsNullOrWhiteSpace(apiKey))
 {
     builder.Services.AddSingleton(new OpenRouterClient(apiKey, builder.Configuration["OpenRouter:BaseUrl"]));
     builder.Services.AddSingleton(sp => new VoiceLibrary(sp.GetRequiredService<OpenRouterClient>(), dataDir));
+    builder.Services.AddSingleton(sp => new StudioService(
+        sp.GetRequiredService<OpenRouterClient>(),
+        sp.GetRequiredService<ProjectStore>(),
+        sp.GetRequiredService<AppSettingsStore>(),
+        sp.GetRequiredService<Ffmpeg>(),
+        new StudioModels()));
 }
+builder.Services.AddSingleton(new ProjectStore(dataDir));
+builder.Services.AddSingleton(new Ffmpeg());
 builder.Services.AddProblemDetails();
 
 var app = builder.Build();
@@ -113,6 +122,154 @@ api.MapPost("/voices/custom", async (CustomVoiceRequest req, AppSettingsStore st
 api.MapPut("/settings/voice", async (VoiceChoice choice, AppSettingsStore store, CancellationToken ct) =>
     Results.Ok(await store.UpdateAsync(s => s with { Voice = string.IsNullOrEmpty(choice.VoiceId) ? null : choice.VoiceId }, ct)));
 
+// ---------- Projects ----------
+
+var projects = api.MapGroup("/projects");
+
+projects.MapGet("/", async (ProjectStore store, CancellationToken ct) =>
+    (await store.ListAsync(ct)).Select(p => new { p.Id, p.Title, p.Genre, p.UpdatedAt, p.SpentUsd, Characters = p.Characters.Count }));
+
+projects.MapPost("/", async (NewProject req, ProjectStore store, CancellationToken ct) =>
+    Results.Ok(await store.CreateAsync(req.Title, ct)));
+
+projects.MapGet("/{id}", async (string id, ProjectStore store, IServiceProvider sp, CancellationToken ct) =>
+{
+    var p = await store.GetAsync(id, ct);
+    if (p is null)
+    {
+        return Results.NotFound();
+    }
+    // An episode marked as running whose job is gone was interrupted by an app restart.
+    if (p.Episode is { IsRunning: true } && sp.GetService<StudioService>() is { } studio && !studio.IsRunning(id))
+    {
+        p = await store.UpdateAsync(id, x =>
+        {
+            x.Episode!.Status = "failed";
+            x.Episode.Error = "Interrupted because the app was restarted. Start it again.";
+        }, ct);
+    }
+    return Results.Ok(p);
+});
+
+projects.MapPut("/{id}", (string id, StoryUpdate req, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        p.Title = string.IsNullOrWhiteSpace(req.Title) ? p.Title : req.Title.Trim();
+        p.Genre = req.Genre?.Trim() ?? p.Genre;
+        p.Premise = req.Premise?.Trim() ?? p.Premise;
+        p.NarrationStyle = req.NarrationStyle?.Trim() ?? p.NarrationStyle;
+        p.TargetMinutes = Math.Clamp(req.TargetMinutes ?? p.TargetMinutes, 1, 60);
+        p.WordsPerPanel = Math.Clamp(req.WordsPerPanel ?? p.WordsPerPanel, 8, 60);
+    }, ct)));
+
+projects.MapPost("/{id}/styles/suggest", (string id, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.SuggestStylesAsync(id, ct)));
+
+projects.MapPost("/{id}/styles/{index:int}/sample", (string id, int index, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.DrawStyleSampleAsync(id, index, ct)));
+
+projects.MapPut("/{id}/styles/{index:int}", (string id, int index, StyleEdit req, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        if (index < 0 || index >= p.Styles.Count)
+        {
+            throw new ArgumentException("No such style.");
+        }
+        p.Styles[index].Name = req.Name?.Trim() ?? p.Styles[index].Name;
+        p.Styles[index].Prompt = req.Prompt?.Trim() ?? p.Styles[index].Prompt;
+    }, ct)));
+
+projects.MapPost("/{id}/styles/custom", (string id, StyleEdit req, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        if (string.IsNullOrWhiteSpace(req.Prompt))
+        {
+            throw new ArgumentException("Describe the style.");
+        }
+        p.Styles.Add(new StyleOption { Name = req.Name?.Trim() is { Length: > 0 } n ? n : "My style", Prompt = req.Prompt.Trim(), Pitch = "Your own style" });
+    }, ct)));
+
+projects.MapPut("/{id}/styles/choose", (string id, ChooseStyle req, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        if (req.Index < 0 || req.Index >= p.Styles.Count)
+        {
+            throw new ArgumentException("No such style.");
+        }
+        p.ChosenStyle = req.Index;
+    }, ct)));
+
+projects.MapPut("/{id}/characters", (string id, List<Character> incoming, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        if (incoming.Count > StudioService.MaxCharacters)
+        {
+            throw new ArgumentException($"Up to {StudioService.MaxCharacters} main characters.");
+        }
+        // Portraits change only through their own endpoints; keep the stored ones.
+        foreach (var c in incoming)
+        {
+            if (p.Characters.FirstOrDefault(x => x.Id == c.Id) is { } old)
+            {
+                c.PortraitFile = old.PortraitFile;
+                c.PortraitApproved = old.PortraitApproved;
+            }
+            else
+            {
+                c.PortraitFile = null;
+                c.PortraitApproved = false;
+            }
+            c.HeightCm = Math.Clamp(c.HeightCm, 120, 230);
+            c.Age = Math.Clamp(c.Age, 5, 120);
+        }
+        p.Characters = incoming;
+    }, ct)));
+
+projects.MapPost("/{id}/characters/suggest", (string id, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.SuggestCastAsync(id, ct)));
+
+projects.MapPost("/{id}/characters/{cid}/portrait", (string id, string cid, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.DrawPortraitAsync(id, cid, ct)));
+
+projects.MapPut("/{id}/characters/{cid}/approve", (string id, string cid, Approve req, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        var c = p.Characters.FirstOrDefault(x => x.Id == cid) ?? throw new ArgumentException("No such character.");
+        if (c.PortraitFile is null)
+        {
+            throw new ArgumentException("Draw a portrait first.");
+        }
+        c.PortraitApproved = req.Approved;
+    }, ct)));
+
+projects.MapPost("/{id}/episode", (string id, StartEpisode req, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.StartEpisodeAsync(id, req.Mode ?? "test", ct)));
+
+projects.MapGet("/{id}/files/{name}", (string id, string name, ProjectStore store) =>
+{
+    try
+    {
+        var path = store.FilePath(id, name);
+        if (!File.Exists(path))
+        {
+            return Results.NotFound();
+        }
+        var type = Path.GetExtension(name).ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".jpg" => "image/jpeg",
+            ".mp3" => "audio/mpeg",
+            ".mp4" => "video/mp4",
+            _ => "application/octet-stream",
+        };
+        return Results.File(path, type, enableRangeProcessing: true);
+    }
+    catch (ArgumentException)
+    {
+        return Results.BadRequest();
+    }
+});
+
 app.MapFallbackToFile("index.html");
 
 if (app.Configuration.GetValue("OpenBrowser", false))
@@ -138,6 +295,34 @@ if (app.Configuration.GetValue("OpenBrowser", false))
 
 app.Run();
 
+static async Task<IResult> Handle(Func<Task<Project>> action)
+{
+    try
+    {
+        return Results.Ok(await action());
+    }
+    catch (KeyNotFoundException ex)
+    {
+        return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+    }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+    {
+        return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+    catch (OpenRouterException ex)
+    {
+        return Upstream(ex);
+    }
+    catch (Exception ex) when (ex is System.Text.Json.JsonException or HttpRequestException or TaskCanceledException)
+    {
+        return Results.Problem($"OpenRouter could not be reached or sent an unexpected reply: {ex.Message}",
+            statusCode: StatusCodes.Status502BadGateway);
+    }
+}
+
+static Task<IResult> Studio(IServiceProvider sp, Func<StudioService, Task<Project>> action) =>
+    sp.GetService<StudioService>() is { } studio ? Handle(() => action(studio)) : Task.FromResult(NoKey());
+
 static IResult NoKey() => Results.Problem(
     "No OpenRouter key. Run: dotnet user-secrets set OpenRouter:ApiKey <key> --project src/Manhwa.Api, then restart.",
     statusCode: StatusCodes.Status503ServiceUnavailable);
@@ -153,3 +338,15 @@ internal sealed record SampleRequest(string? VoiceId);
 internal sealed record VoiceChoice(string? VoiceId);
 
 internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);
+
+internal sealed record NewProject(string? Title);
+
+internal sealed record StoryUpdate(string? Title, string? Genre, string? Premise, string? NarrationStyle, int? TargetMinutes, int? WordsPerPanel);
+
+internal sealed record StyleEdit(string? Name, string? Prompt);
+
+internal sealed record ChooseStyle(int Index);
+
+internal sealed record Approve(bool Approved);
+
+internal sealed record StartEpisode(string? Mode);

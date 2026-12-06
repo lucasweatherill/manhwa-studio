@@ -1,0 +1,83 @@
+import { useCallback, useEffect, useState } from 'react'
+import { projects, type Project } from './api'
+import { ErrorBox, usd } from './ui'
+import StoryStep from './steps/StoryStep'
+import StyleStep from './steps/StyleStep'
+import CharactersStep from './steps/CharactersStep'
+import EpisodeStep from './steps/EpisodeStep'
+import VoicesPage from './VoicesPage'
+
+const steps = [
+  { key: 'story', label: '1. Story' },
+  { key: 'style', label: '2. Art style' },
+  { key: 'characters', label: '3. Characters' },
+  { key: 'voice', label: '4. Voice' },
+  { key: 'episode', label: '5. Episode' },
+]
+
+export type StepProps = {
+  project: Project
+  setProject: (p: Project) => void
+  run: (action: () => Promise<Project>) => Promise<boolean>
+}
+
+export default function ProjectPage({ id, step }: { id: string; step: string }) {
+  const [project, setProject] = useState<Project | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const reload = useCallback(() => projects.get(id).then(setProject).catch((e: Error) => setError(e.message)), [id])
+
+  useEffect(() => {
+    reload()
+  }, [reload])
+
+  // Poll while an episode is being made.
+  const running = project?.episode?.isRunning ?? false
+  useEffect(() => {
+    if (!running) return
+    const t = setInterval(reload, 2000)
+    return () => clearInterval(t)
+  }, [running, reload])
+
+  const run = useCallback(async (action: () => Promise<Project>) => {
+    setError(null)
+    try {
+      setProject(await action())
+      return true
+    } catch (e) {
+      setError((e as Error).message)
+      return false
+    }
+  }, [])
+
+  if (!project) return error ? <ErrorBox message={error} /> : <p className="text-slate-500">Loading...</p>
+
+  const props: StepProps = { project, setProject, run }
+  return (
+    <section>
+      <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-xl font-semibold">{project.title}</h2>
+        <span className="text-sm text-slate-500">Spent on this story: {usd(project.spentUsd)}</span>
+      </div>
+      <nav className="mb-6 flex flex-wrap gap-1 rounded-xl bg-slate-200/60 p-1">
+        {steps.map((s) => (
+          <a
+            key={s.key}
+            href={`#/p/${id}/${s.key}`}
+            className={`rounded-lg px-4 py-2 text-sm font-medium ${
+              step === s.key ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {s.label}
+          </a>
+        ))}
+      </nav>
+      {error && <ErrorBox message={error} onClose={() => setError(null)} />}
+      {step === 'story' && <StoryStep {...props} />}
+      {step === 'style' && <StyleStep {...props} />}
+      {step === 'characters' && <CharactersStep {...props} />}
+      {step === 'voice' && <VoicesPage />}
+      {step === 'episode' && <EpisodeStep {...props} />}
+    </section>
+  )
+}

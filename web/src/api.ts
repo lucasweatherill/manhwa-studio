@@ -38,3 +38,88 @@ export const api = {
   chooseVoice: (voiceId: string) =>
     call<Settings>('/api/settings/voice', { method: 'PUT', body: JSON.stringify({ voiceId }) }),
 }
+
+// ---------- Projects ----------
+
+export type StyleOption = { name: string; pitch: string; prompt: string; sampleFile: string | null }
+export type Character = {
+  id: string
+  name: string
+  role: string
+  sex: string
+  age: number
+  race: string
+  hairColour: string
+  eyeColour: string
+  heightCm: number
+  bodyStyle: string
+  traits: string
+  outfit: string
+  portraitFile: string | null
+  portraitApproved: boolean
+}
+export type EpisodePanel = {
+  shot: string
+  characters: string[]
+  imagePrompt: string
+  narration: string
+  imageFile: string | null
+  audioFile: string | null
+}
+export type Episode = {
+  mode: 'test' | 'full'
+  status: 'queued' | 'story' | 'images' | 'voice' | 'video' | 'done' | 'failed'
+  progress: string
+  error: string | null
+  title: string | null
+  panelCount: number
+  panels: EpisodePanel[]
+  videoFile: string | null
+  videoSeconds: number | null
+  costUsd: number
+  startedAt: string
+  finishedAt: string | null
+  isRunning: boolean
+}
+export type Project = {
+  id: string
+  title: string
+  genre: string
+  premise: string
+  narrationStyle: string
+  targetMinutes: number
+  wordsPerPanel: number
+  keyScene: string | null
+  styles: StyleOption[]
+  chosenStyle: number | null
+  characters: Character[]
+  episode: Episode | null
+  spentUsd: number
+  fullPanelCount: number
+  updatedAt: string
+}
+export type ProjectSummary = { id: string; title: string; genre: string; updatedAt: string; spentUsd: number; characters: number }
+export type StoryFields = Pick<Project, 'title' | 'genre' | 'premise' | 'narrationStyle' | 'targetMinutes' | 'wordsPerPanel'>
+
+const P = (id: string) => `/api/projects/${encodeURIComponent(id)}`
+const post = <T,>(url: string, body: unknown = {}) => call<T>(url, { method: 'POST', body: JSON.stringify(body) })
+const put = <T,>(url: string, body: unknown) => call<T>(url, { method: 'PUT', body: JSON.stringify(body) })
+
+export const projects = {
+  list: () => call<ProjectSummary[]>('/api/projects'),
+  create: (title: string) => post<Project>('/api/projects', { title }),
+  get: (id: string) => call<Project>(P(id)),
+  saveStory: (id: string, story: StoryFields) => put<Project>(P(id), story),
+  suggestStyles: (id: string) => post<Project>(`${P(id)}/styles/suggest`),
+  drawStyle: (id: string, i: number) => post<Project>(`${P(id)}/styles/${i}/sample`),
+  editStyle: (id: string, i: number, name: string, prompt: string) => put<Project>(`${P(id)}/styles/${i}`, { name, prompt }),
+  addStyle: (id: string, name: string, prompt: string) => post<Project>(`${P(id)}/styles/custom`, { name, prompt }),
+  chooseStyle: (id: string, index: number) => put<Project>(`${P(id)}/styles/choose`, { index }),
+  saveCharacters: (id: string, characters: Character[]) => put<Project>(`${P(id)}/characters`, characters),
+  suggestCast: (id: string) => post<Project>(`${P(id)}/characters/suggest`),
+  drawPortrait: (id: string, cid: string) => post<Project>(`${P(id)}/characters/${cid}/portrait`),
+  approvePortrait: (id: string, cid: string, approved: boolean) =>
+    put<Project>(`${P(id)}/characters/${cid}/approve`, { approved }),
+  startEpisode: (id: string, mode: 'test' | 'full') => post<Project>(`${P(id)}/episode`, { mode }),
+  file: (id: string, name: string) => `${P(id)}/files/${encodeURIComponent(name)}`,
+}

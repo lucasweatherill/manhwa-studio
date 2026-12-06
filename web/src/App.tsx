@@ -1,20 +1,44 @@
 import { useEffect, useState } from 'react'
 import { api, type Status } from './api'
 import VoicesPage from './VoicesPage'
+import ProjectsPage from './ProjectsPage'
+import ProjectPage from './ProjectPage'
+
+function useHash() {
+  const [hash, setHash] = useState(window.location.hash.replace(/^#\/?/, ''))
+  useEffect(() => {
+    const onChange = () => setHash(window.location.hash.replace(/^#\/?/, ''))
+    window.addEventListener('hashchange', onChange)
+    return () => window.removeEventListener('hashchange', onChange)
+  }, [])
+  return hash
+}
 
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const route = useHash().split('/')
 
   useEffect(() => {
     api.status().then(setStatus).catch((e: Error) => setError(e.message))
   }, [])
 
+  const nav = (href: string, label: string, active: boolean) => (
+    <a href={href} className={`text-sm font-medium ${active ? 'text-indigo-700' : 'text-slate-600 hover:text-slate-900'}`}>
+      {label}
+    </a>
+  )
+
   return (
-    <div className="mx-auto max-w-5xl px-6 py-8">
+    <div className="mx-auto max-w-6xl px-6 py-8">
       <header className="mb-8 flex items-baseline justify-between">
-        <h1 className="text-2xl font-bold tracking-tight">Manhwa Studio</h1>
-        <nav className="text-sm font-medium text-indigo-700">Voices</nav>
+        <a href="#/" className="text-2xl font-bold tracking-tight">
+          Manhwa Studio
+        </a>
+        <nav className="flex gap-6">
+          {nav('#/', 'Stories', route[0] === '' || route[0] === 'p')}
+          {nav('#/voices', 'Voices', route[0] === 'voices')}
+        </nav>
       </header>
 
       {error && <p className="rounded-lg bg-red-50 p-4 text-red-800">Could not reach the API: {error}</p>}
@@ -29,7 +53,14 @@ export default function App() {
         </section>
       )}
 
-      {status?.hasKey && <VoicesPage />}
+      {status?.hasKey &&
+        (route[0] === 'voices' ? (
+          <VoicesPage />
+        ) : route[0] === 'p' && route[1] ? (
+          <ProjectPage id={route[1]} step={route[2] ?? 'story'} />
+        ) : (
+          <ProjectsPage />
+        ))}
     </div>
   )
 }

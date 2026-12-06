@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 
-namespace Manhwa.Spike;
+namespace Manhwa.Core;
 
 /// <summary>Runs ffmpeg and ffprobe, which must be on PATH (or set FFMPEG_DIR).</summary>
 public sealed class Ffmpeg
