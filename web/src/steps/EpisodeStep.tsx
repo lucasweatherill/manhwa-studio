@@ -2,22 +2,13 @@ import { useEffect, useState } from 'react'
 import { api, projects, type Status } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, usd } from '../ui'
-import ArcEditor from './ArcEditor'
+import EpisodeView from './EpisodeView'
 
 const TEST_PANELS = 5
 // Rough per-panel cost: FLUX 1K image (fast $0.0075, quality $0.015) plus a share of the GLM story call.
 const PER_PANEL = 0.012
 const STORY_BASE = 0.01
 
-const statusLabel: Record<string, string> = {
-  queued: 'Queued',
-  story: 'Writing the story',
-  images: 'Drawing panels',
-  voice: 'Recording narration',
-  video: 'Building the video',
-  done: 'Done',
-  failed: 'Failed',
-}
 
 export default function EpisodeStep(props: StepProps) {
   const { project, run } = props
@@ -27,6 +18,17 @@ export default function EpisodeStep(props: StepProps) {
   const [audioOnly, setAudioOnly] = useState(project.episode?.audioOnly ?? false)
   const [newStory, setNewStory] = useState(false)
   const ep = project.episode
+  const episodes = [
+    ...(ep ? [{ key: 'main', label: ep.mode === 'full' ? 'Full episode' : 'Test episode', ep }] : []),
+    ...Object.entries(project.partEpisodes ?? {})
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([n, e]) => ({ key: `part-${n}`, label: `Part ${n}`, ep: e })),
+  ]
+  const [showing, setShowing] = useState<string | null>(() => {
+    const m = /part=(\d+)/.exec(window.location.hash)
+    return m ? `part-${m[1]}` : null
+  })
+  const shown = episodes.find((e) => e.key === showing) ?? episodes.find((e) => e.ep.isRunning) ?? episodes[0]
 
   useEffect(() => {
     api.status().then(setStatus).catch(() => setStatus(null))
@@ -37,7 +39,7 @@ export default function EpisodeStep(props: StepProps) {
   const accepted = project.characters.filter((c) => c.portraitApproved).length
   const checks = [
     { ok: project.premise.trim().length > 0, text: 'Premise written', href: 'story' },
-    { ok: !!project.arc, text: project.arc ? `Story arc planned (${project.arc.parts.length} parts)` : 'Story arc planned (otherwise written in one go)', href: 'episode', optional: true },
+    { ok: !!project.arc, text: project.arc ? `Story arc planned (${project.arc.parts.length} parts)` : 'Story arc planned (otherwise written in one go)', href: 'plan', optional: true },
     { ok: !!style, text: style ? `Art style: ${style.name}` : 'Art style chosen', href: 'style', optional: audioOnly },
     {
       ok: project.characters.length > 0 && accepted === project.characters.length,
@@ -72,11 +74,9 @@ export default function EpisodeStep(props: StepProps) {
     setBusy(false)
   }
 
-  const stamp = ep ? encodeURIComponent(ep.startedAt) : ''
 
   return (
     <div>
-      <ArcEditor {...props} />
       <div className="grid gap-4 md:grid-cols-2">
         <section className="rounded-xl border border-slate-200 bg-white p-4">
           <h3 className="mb-3 font-semibold">Ready to make an episode?</h3>
@@ -160,93 +160,24 @@ export default function EpisodeStep(props: StepProps) {
         </section>
       </div>
 
-      {ep && (
-        <section className="mt-6">
-          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-lg font-semibold">
-              {ep.title ?? (ep.mode === 'test' ? 'Test episode' : 'Full episode')}
-              {ep.audioOnly && <span className="ml-2 text-sm font-normal text-slate-500">(voice only)</span>}
-            </h3>
-            <span className="text-sm text-slate-500">
-              {statusLabel[ep.status] ?? ep.status}
-              {ep.isRunning && ` · ${ep.progress}`} · {ep.panelCount} panels · cost so far {usd(ep.costUsd)}
-            </span>
-          </div>
-
-          {ep.isRunning && (
-            <div className="mb-4 h-2 overflow-hidden rounded bg-slate-200">
-              <div className="h-full animate-pulse bg-indigo-500" style={{ width: progressWidth(ep.status) }} />
-            </div>
-          )}
-          {ep.status === 'failed' && ep.error && (
-            <p className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{ep.error}</p>
-          )}
-
-          {ep.audioFile && (
-            <div className="mb-6 rounded-xl border border-slate-200 bg-white p-4">
-              <audio controls className="w-full" src={`${projects.file(id, ep.audioFile)}?v=${stamp}`} />
-              <p className="mt-2 text-sm">
-                <a className="text-indigo-700 hover:underline" href={projects.file(id, ep.audioFile)} download>
-                  Download MP3
-                </a>
-                {ep.videoSeconds != null && ` · ${Math.floor(ep.videoSeconds / 60)}:${String(Math.round(ep.videoSeconds % 60)).padStart(2, '0')}`}
-              </p>
-            </div>
-          )}
-          {ep.videoFile && (
-            <video
-              controls
-              className="mb-6 max-h-[70vh] w-full rounded-xl bg-black"
-              src={`${projects.file(id, ep.videoFile)}?v=${stamp}`}
-            />
-          )}
-          {ep.videoFile && (
-            <p className="-mt-4 mb-6 text-sm">
-              <a className="text-indigo-700 hover:underline" href={projects.file(id, ep.videoFile)} download>
-                Download video
-              </a>
-              {ep.videoSeconds != null && ` · ${Math.floor(ep.videoSeconds / 60)}:${String(Math.round(ep.videoSeconds % 60)).padStart(2, '0')}`}
-            </p>
-          )}
-
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {ep.panels.map((p, i) => (
-              <article key={i} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                {!ep.audioOnly && (
-                  <div className="flex aspect-video items-center justify-center bg-slate-100">
-                    {p.imageFile ? (
-                      <img src={`${projects.file(id, p.imageFile)}?v=${stamp}`} alt={`Panel ${i + 1}`} className="h-full w-full object-cover" />
-                    ) : (
-                      <span className="text-xs text-slate-400">Panel {i + 1}</span>
-                    )}
-                  </div>
-                )}
-                <div className="space-y-2 p-3 text-sm">
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span>
-                      {i + 1}. {p.shot}
-                      {p.characters.length > 0 && ` · ${p.characters.join(', ')}`}
-                    </span>
-                    {p.audioFile && <audio controls preload="none" className="h-7 w-32" src={`${projects.file(id, p.audioFile)}?v=${stamp}`} />}
-                  </div>
-                  {p.beat && (
-                    <p className="text-xs font-medium text-indigo-700">
-                      Part {p.part} · Beat {p.beat}
-                    </p>
-                  )}
-                  <p>{p.narration}</p>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
+      {episodes.length > 0 && (
+        <div className="mt-6 flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium text-slate-600">Show:</span>
+          {episodes.map((e) => (
+            <button
+              key={e.key}
+              type="button"
+              onClick={() => setShowing(e.key)}
+              className={`rounded-full border px-3 py-1 text-xs ${shown?.key === e.key ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`}
+            >
+              {e.label}
+              {e.ep.isRunning ? ' (making...)' : ''}
+            </button>
+          ))}
+        </div>
       )}
+      {shown && <EpisodeView id={id} ep={shown.ep} heading={shown.ep.title ? `${shown.label}: ${shown.ep.title}` : shown.label} />}
     </div>
   )
 }
 
-function progressWidth(status: string) {
-  const order = ['queued', 'story', 'images', 'voice', 'video']
-  const i = Math.max(0, order.indexOf(status))
-  return `${((i + 1) / (order.length + 1)) * 100}%`
-}

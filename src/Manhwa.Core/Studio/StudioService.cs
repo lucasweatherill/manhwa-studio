@@ -358,8 +358,12 @@ public sealed class StudioService(
         var system = "You are the head writer of a manhwa recap YouTube channel, outlining one complete story before it is " +
                      "written. Keep it brief: the creator will shape the structure before any detail is added. " +
                      OutlineSchema + OutlineRules(p, total, parts);
-        var (json, cost) = await ChatJsonAsync(system, StoryBrief(p), ct, models.PlanModel, maxTokens: 6000);
-        return await SaveOutlineAsync(id, json, cost, total, previous: null, ct);
+        var locked = p.Arc?.Parts.Where(x => x.Locked).ToList() ?? [];
+        var user = StoryBrief(p) + (locked.Count == 0 ? "" :
+            "\n\nThe creator has LOCKED these parts; include them exactly as given, in a sensible position:\n" +
+            string.Join("\n", locked.Select(x => $"- {x.Title} ({x.Panels} panels, {x.Pace}): {OutlineOf(x)}")));
+        var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel, maxTokens: 6000);
+        return await SaveOutlineAsync(id, json, cost, total, previous: p.Arc, ct, "Before new draft", keepUnchangedDetail: false);
     }
 
     /// <summary>Stage 1, again: revise the current outline following the creator's notes.</summary>
@@ -378,16 +382,18 @@ public sealed class StudioService(
             ["pacing"] = arc.Pacing,
             ["parts"] = new JsonArray(arc.Parts.Select(x => (JsonNode)new JsonObject
             {
-                ["title"] = x.Title, ["pace"] = x.Pace, ["panels"] = x.Panels, ["outline"] = OutlineOf(x),
+                ["title"] = x.Title, ["pace"] = x.Pace, ["panels"] = x.Panels, ["outline"] = OutlineOf(x), ["locked"] = x.Locked,
             }).ToArray()),
             ["ending"] = arc.Ending,
         };
         var system = "You are the head writer of a manhwa recap YouTube channel. The creator has an outline and wants changes. " +
                      "Apply their notes faithfully; keep everything they did not ask to change as it is, including their own edits. " +
+                     "Parts marked locked must come back exactly as given (same title, pace, panels and outline), in the same order " +
+                     "relative to each other; work the changes around them. " +
                      OutlineSchema + OutlineRules(p, total, arc.Parts.Count);
         var user = $"{StoryBrief(p)}\n\nCURRENT OUTLINE\n{current.ToJsonString()}\n\nCREATOR'S NOTES\n{note.Trim()}";
         var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel, maxTokens: 6000);
-        return await SaveOutlineAsync(id, json, cost, total, previous: arc, ct);
+        return await SaveOutlineAsync(id, json, cost, total, previous: arc, ct, $"Before revision: {Shorten(note.Trim(), 60)}", keepUnchangedDetail: true);
     }
 
     /// <summary>Stage 2: adds a summary, beats and closing hook to the chosen parts (all parts without detail if none given).</summary>
@@ -396,12 +402,12 @@ public sealed class StudioService(
         var p = await Load(id, ct);
         var arc = p.Arc ?? throw new InvalidOperationException("Plan an outline first.");
         var targets = (partIndexes is { Count: > 0 }
-                ? partIndexes.Where(i => i >= 0 && i < arc.Parts.Count)
-                : Enumerable.Range(0, arc.Parts.Count).Where(i => string.IsNullOrWhiteSpace(arc.Parts[i].Beats)))
+                ? partIndexes.Where(i => i >= 0 && i < arc.Parts.Count && !arc.Parts[i].Locked)
+                : Enumerable.Range(0, arc.Parts.Count).Where(i => !arc.Parts[i].Locked && string.IsNullOrWhiteSpace(arc.Parts[i].Beats)))
             .Distinct().OrderBy(i => i).ToList();
         if (targets.Count == 0)
         {
-            throw new InvalidOperationException("Every part already has detail. Pick a part to redo.");
+            throw new InvalidOperationException("Nothing to detail: every unlocked part already has detail. Unlock a part, or pick one to redo.");
         }
         var outline = $"Logline: {arc.Logline}\nPacing: {arc.Pacing}\n" +
                       string.Join("\n", arc.Parts.Select((x, i) =>
@@ -432,6 +438,7 @@ public sealed class StudioService(
             {
                 return;
             }
+            Snapshot(x, targets.Count == 1 ? $"Before detail for part {targets[0] + 1}" : "Before adding detail");
             foreach (var (index, node) in details)
             {
                 if (index >= x.Arc.Parts.Count)
@@ -448,10 +455,31 @@ public sealed class StudioService(
         }, ct);
     }
 
+    /// <summary>Keeps the current arc in the history before it is replaced, so it can be restored.</summary>
+    public static void Snapshot(Project x, string label)
+    {
+        if (x.Arc is null)
+        {
+            return;
+        }
+        var copy = System.Text.Json.JsonSerializer.Deserialize<StoryArc>(
+            System.Text.Json.JsonSerializer.Serialize(x.Arc, ProjectStore.Json), ProjectStore.Json)!;
+        copy.Label = label;
+        copy.SavedAt = DateTimeOffset.UtcNow;
+        x.ArcHistory.Insert(0, copy);
+        if (x.ArcHistory.Count > 20)
+        {
+            x.ArcHistory.RemoveRange(20, x.ArcHistory.Count - 20);
+        }
+    }
+
     /// <summary>The one-line outline, falling back to the summary for arcs planned before outlines existed.</summary>
     public static string OutlineOf(ArcPart x) => string.IsNullOrWhiteSpace(x.Outline) ? x.Summary : x.Outline;
 
-    private async Task<Project> SaveOutlineAsync(string id, JsonNode json, decimal cost, int total, StoryArc? previous, CancellationToken ct)
+    private static string Shorten(string text, int max) => text.Length <= max ? text : text[..max] + "...";
+
+    private async Task<Project> SaveOutlineAsync(
+        string id, JsonNode json, decimal cost, int total, StoryArc? previous, CancellationToken ct, string label, bool keepUnchangedDetail)
     {
         var parts = (json["parts"] as JsonArray ?? []).Select(n => new ArcPart
         {
@@ -464,13 +492,30 @@ public sealed class StudioService(
         {
             throw new InvalidOperationException("The planning model returned no story parts. Try again.");
         }
-        FitPanels(parts, total);
-        // A revision keeps the detail of any part whose outline line did not change.
+        // Locked parts come back exactly as they were: matched by title, or put back at their old position.
         if (previous is not null)
+        {
+            var lockedParts = previous.Parts.Select((x, i) => (Part: x, Index: i)).Where(x => x.Part.Locked).ToList();
+            foreach (var (lockedPart, index) in lockedParts)
+            {
+                var match = parts.FindIndex(x => x.Title.Equals(lockedPart.Title, StringComparison.OrdinalIgnoreCase));
+                if (match >= 0)
+                {
+                    parts[match] = lockedPart;
+                }
+                else
+                {
+                    parts.Insert(Math.Min(index, parts.Count), lockedPart);
+                }
+            }
+        }
+        FitPanels(parts, total, keep: p => p.Locked);
+        // A revision keeps the detail of any part whose outline line did not change.
+        if (previous is not null && keepUnchangedDetail)
         {
             foreach (var part in parts)
             {
-                if (previous.Parts.FirstOrDefault(o => OutlineOf(o) == part.Outline && o.Title == part.Title) is { } same)
+                if (!part.Locked && previous.Parts.FirstOrDefault(o => OutlineOf(o) == part.Outline && o.Title == part.Title) is { } same)
                 {
                     part.Summary = same.Summary;
                     part.Beats = same.Beats;
@@ -498,6 +543,7 @@ public sealed class StudioService(
             .ToList();
         return await store.UpdateAsync(id, x =>
         {
+            Snapshot(x, label);
             x.Arc = arc;
             foreach (var c in x.Characters)
             {
@@ -519,8 +565,18 @@ public sealed class StudioService(
     }
 
     /// <summary>Scales the parts' panel counts so they add up to the total, keeping their proportions.</summary>
-    public static void FitPanels(List<ArcPart> parts, int total)
+    public static void FitPanels(List<ArcPart> parts, int total, Func<ArcPart, bool>? keep = null)
     {
+        if (keep is not null && parts.Any(keep))
+        {
+            // Fixed parts keep their size; the others share what's left.
+            var free = parts.Where(x => !keep(x)).ToList();
+            if (free.Count > 0)
+            {
+                FitPanels(free, Math.Max(free.Count, total - parts.Where(keep).Sum(x => x.Panels)));
+            }
+            return;
+        }
         var sum = parts.Sum(x => Math.Max(1, x.Panels));
         if (sum == total || parts.Count == 0)
         {
@@ -547,7 +603,7 @@ public sealed class StudioService(
     /// mode (test or full) is reused, with any narration and panels already made, so switching between video and
     /// voice only never rewrites the story or pays twice.
     /// </summary>
-    public async Task<Project> StartEpisodeAsync(string id, string mode, bool audioOnly = false, bool newStory = false, CancellationToken ct = default)
+    public async Task<Project> StartEpisodeAsync(string id, string mode, bool audioOnly = false, bool newStory = false, int part = 0, CancellationToken ct = default)
     {
         if (IsRunning(id))
         {
@@ -559,15 +615,30 @@ public sealed class StudioService(
         {
             throw new InvalidOperationException("Choose an art style first.");
         }
-        mode = mode == "full" ? "full" : "test";
-        var panelCount = mode == "full" ? p.FullPanelCount : TestPanels;
+        int panelCount;
+        if (part > 0)
+        {
+            var arc = p.Arc ?? throw new InvalidOperationException("Plan the story arc first.");
+            if (part > arc.Parts.Count)
+            {
+                throw new ArgumentException("No such part.");
+            }
+            mode = "part";
+            panelCount = arc.Parts[part - 1].Panels;
+        }
+        else
+        {
+            mode = mode == "full" ? "full" : "test";
+            panelCount = mode == "full" ? p.FullPanelCount : TestPanels;
+        }
         var voice = settings.Load().Voice;
-        var previous = p.Episode;
+        var previous = GetEpisode(p, part);
         var reuse = !newStory && previous is { Panels.Count: > 0 } && previous.Mode == mode;
-        var updated = await store.UpdateAsync(id, x => x.Episode = reuse
+        var updated = await store.UpdateAsync(id, x => SetEpisode(x, part, reuse
             ? new Episode
             {
                 Mode = mode,
+                Part = part,
                 AudioOnly = audioOnly,
                 Voice = voice,
                 Title = previous!.Title,
@@ -587,17 +658,18 @@ public sealed class StudioService(
             : new Episode
             {
                 Mode = mode,
+                Part = part,
                 AudioOnly = audioOnly,
                 Voice = voice,
                 Status = "story",
                 Progress = "Writing the story",
                 PanelCount = panelCount,
-            }, ct);
-        _episodes[id] = Task.Run(() => RunEpisodeAsync(id, panelCount, audioOnly, reuse));
+            }), ct);
+        _episodes[id] = Task.Run(() => RunEpisodeAsync(id, panelCount, audioOnly, reuse, part));
         return updated;
     }
 
-    private async Task RecordNarrationAsync(string id, List<EpisodePanel> panels)
+    private async Task RecordNarrationAsync(string id, int part, List<EpisodePanel> panels)
     {
         var voiceSettings = settings.Load();
         for (var i = 0; i < panels.Count; i++)
@@ -607,10 +679,10 @@ public sealed class StudioService(
                 continue; // already recorded for this story in this voice
             }
             var speech = await WithRateLimitWait(() => client.SpeechAsync(voiceSettings.VoiceModel, panels[i].Narration, voiceSettings.Voice));
-            var file = $"ep-voice-{i + 1:000}.mp3";
+            var file = $"{Prefix(part)}-voice-{i + 1:000}.mp3";
             await File.WriteAllBytesAsync(store.FilePath(id, file), speech.Bytes);
             var n = i + 1;
-            await Update(id, e =>
+            await Update(id, part, e =>
             {
                 e.Panels[n - 1].AudioFile = file;
                 e.Progress = $"Recording narration {n}/{panels.Count}";
@@ -618,7 +690,7 @@ public sealed class StudioService(
         }
     }
 
-    private async Task RunEpisodeAsync(string id, int panelCount, bool audioOnly, bool reuse)
+    private async Task RunEpisodeAsync(string id, int panelCount, bool audioOnly, bool reuse, int part)
     {
         try
         {
@@ -647,7 +719,7 @@ public sealed class StudioService(
             List<EpisodePanel> panels;
             decimal storyCost;
             string? title;
-            if (reuse && p.Episode is { Panels.Count: > 0 } existing)
+            if (reuse && GetEpisode(p, part) is { Panels.Count: > 0 } existing)
             {
                 panels = existing.Panels;
                 storyCost = 0;
@@ -655,7 +727,7 @@ public sealed class StudioService(
             }
             else if (p.Arc is { Parts.Count: > 0 } arc)
             {
-                (panels, storyCost) = await WriteFromArcAsync(id, p, arc, system, user, panelCount);
+                (panels, storyCost) = await WriteFromArcAsync(id, part, p, arc, system, user, panelCount);
                 title = p.Title;
             }
             else
@@ -669,7 +741,7 @@ public sealed class StudioService(
             {
                 throw new InvalidOperationException("The story model returned no panels.");
             }
-            await Update(id, e =>
+            await Update(id, part, e =>
             {
                 e.Title = title ?? p.Title;
                 e.Panels = panels;
@@ -680,23 +752,23 @@ public sealed class StudioService(
             
             if (audioOnly)
             {
-                await RecordNarrationAsync(id, panels);
-                await Update(id, e => { e.Status = "video"; e.Progress = "Joining the narration"; }, 0);
+                await RecordNarrationAsync(id, part, panels);
+                await Update(id, part, e => { e.Status = "video"; e.Progress = "Joining the narration"; }, 0);
                 var dir = Directory.CreateDirectory(Path.Combine(store.Folder(id), "work")).FullName;
                 var parts = new List<string>();
                 for (var i = 0; i < panels.Count; i++)
                 {
-                    var voice = store.FilePath(id, $"ep-voice-{i + 1:000}.mp3");
+                    var voice = store.FilePath(id, panels[i].AudioFile ?? $"{Prefix(part)}-voice-{i + 1:000}.mp3");
                     var wav = Path.Combine(dir, $"audio{i + 1:000}.wav");
                     await ffmpeg.PadAudioAsync(voice, await ffmpeg.GetDurationSecondsAsync(voice) + 0.4, wav);
                     parts.Add(wav);
                 }
                 var joined = Path.Combine(dir, "narration.wav");
                 await ffmpeg.ConcatAsync(parts, joined);
-                var mp3 = $"episode-{Stamp()}.mp3";
+                var mp3 = $"{OutputName(part)}-{Stamp()}.mp3";
                 await ffmpeg.EncodeMp3Async(joined, store.FilePath(id, mp3));
                 var secs = await ffmpeg.GetDurationSecondsAsync(store.FilePath(id, mp3));
-                await Update(id, e =>
+                await Update(id, part, e =>
                 {
                     e.AudioFile = mp3;
                     e.VideoSeconds = secs;
@@ -777,10 +849,10 @@ public sealed class StudioService(
                     var prompt = $"{style.Prompt}. {panel.Shot} shot. {panel.ImagePrompt}.{who} {Prompts.ReferenceUse}{Prompts.Guard(p.Content, inPanel.Any(c => c.Age < 18))}";
                     var quality = inPanel.Count >= 2 ? "high" : "low";
                     var img = await WithRetry(() => client.ImageAsync(models.ImageModel, prompt, "16:9", "1K", quality, refs));
-                    var file = $"ep-panel-{i + 1:000}.png";
+                    var file = $"{Prefix(part)}-panel-{i + 1:000}.png";
                     await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes);
                     var done = Interlocked.Increment(ref drawn);
-                    await Update(id, e =>
+                    await Update(id, part, e =>
                     {
                         e.Panels[i].ImageFile = file;
                         e.Progress = $"Drawing panels {done}/{panels.Count}";
@@ -793,35 +865,36 @@ public sealed class StudioService(
             }));
 
             // 3. Narration, one line per panel, in the voice chosen on the Voices page.
-            await Update(id, e => { e.Status = "voice"; e.Progress = $"Recording narration 0/{panels.Count}"; }, 0);
-            await RecordNarrationAsync(id, panels);
+            await Update(id, part, e => { e.Status = "voice"; e.Progress = $"Recording narration 0/{panels.Count}"; }, 0);
+            await RecordNarrationAsync(id, part, panels);
 
             // 4. Video
-            await Update(id, e => { e.Status = "video"; e.Progress = "Rendering the 1080p video"; }, 0);
+            await Update(id, part, e => { e.Status = "video"; e.Progress = "Rendering the 1080p video"; }, 0);
             var work = Directory.CreateDirectory(Path.Combine(store.Folder(id), "work")).FullName;
             var clips = new List<string>();
             var waves = new List<string>();
             for (var i = 0; i < panels.Count; i++)
             {
-                var seconds = await ffmpeg.GetDurationSecondsAsync(store.FilePath(id, $"ep-voice-{i + 1:000}.mp3")) + 0.4;
+                var voiceFile = store.FilePath(id, panels[i].AudioFile ?? $"{Prefix(part)}-voice-{i + 1:000}.mp3");
+                var seconds = await ffmpeg.GetDurationSecondsAsync(voiceFile) + 0.4;
                 var clip = Path.Combine(work, $"clip{i + 1:000}.mp4");
                 var wav = Path.Combine(work, $"audio{i + 1:000}.wav");
-                await ffmpeg.StillToClipAsync(store.FilePath(id, $"ep-panel-{i + 1:000}.png"), seconds, clip);
-                await ffmpeg.PadAudioAsync(store.FilePath(id, $"ep-voice-{i + 1:000}.mp3"), seconds, wav);
+                await ffmpeg.StillToClipAsync(store.FilePath(id, panels[i].ImageFile ?? $"{Prefix(part)}-panel-{i + 1:000}.png"), seconds, clip);
+                await ffmpeg.PadAudioAsync(voiceFile, seconds, wav);
                 clips.Add(clip);
                 waves.Add(wav);
                 var n = i + 1;
-                await Update(id, e => e.Progress = $"Rendering the 1080p video {n}/{panels.Count}", 0);
+                await Update(id, part, e => e.Progress = $"Rendering the 1080p video {n}/{panels.Count}", 0);
             }
             var video = Path.Combine(work, "video.mp4");
             var audio = Path.Combine(work, "narration.wav");
             await ffmpeg.ConcatAsync(clips, video);
             await ffmpeg.ConcatAsync(waves, audio);
-            var output = $"episode-{Stamp()}.mp4";
+            var output = $"{OutputName(part)}-{Stamp()}.mp4";
             await ffmpeg.MuxAsync(video, audio, store.FilePath(id, output));
             var length = await ffmpeg.GetDurationSecondsAsync(store.FilePath(id, output));
 
-            await Update(id, e =>
+            await Update(id, part, e =>
             {
                 e.VideoFile = output;
                 e.VideoSeconds = length;
@@ -832,7 +905,7 @@ public sealed class StudioService(
         }
         catch (Exception ex)
         {
-            await Update(id, e =>
+            await Update(id, part, e =>
             {
                 e.Status = "failed";
                 e.Error = ex.Message;
@@ -843,16 +916,37 @@ public sealed class StudioService(
 
     // ---------- Helpers ----------
 
-    private Task Update(string id, Action<Episode> change, decimal cost) =>
+    private Task Update(string id, int part, Action<Episode> change, decimal cost) =>
         store.UpdateAsync(id, p =>
         {
-            if (p.Episode is { } e)
+            if (GetEpisode(p, part) is { } e)
             {
                 change(e);
                 e.CostUsd += cost;
             }
             p.SpentUsd += cost;
         });
+
+    /// <summary>The test/full episode (part 0) or the episode made for one arc part (1-based).</summary>
+    public static Episode? GetEpisode(Project p, int part) =>
+        part == 0 ? p.Episode : p.PartEpisodes.GetValueOrDefault(part);
+
+    private static void SetEpisode(Project p, int part, Episode e)
+    {
+        if (part == 0)
+        {
+            p.Episode = e;
+        }
+        else
+        {
+            p.PartEpisodes[part] = e;
+        }
+    }
+
+    /// <summary>File prefix, so each part's panels and narration don't overwrite the main episode's.</summary>
+    private static string Prefix(int part) => part == 0 ? "ep" : $"p{part:00}";
+
+    private static string OutputName(int part) => part == 0 ? "episode" : $"part-{part:00}";
 
     private static string PaceGuide(string pace) => pace switch
     {
@@ -880,7 +974,7 @@ public sealed class StudioService(
     /// A test run writes only the opening of part 1.
     /// </summary>
     private async Task<(List<EpisodePanel> Panels, decimal Cost)> WriteFromArcAsync(
-        string id, Project p, StoryArc arc, string baseSystem, string baseUser, int panelCount)
+        string id, int onlyPart, Project p, StoryArc arc, string baseSystem, string baseUser, int panelCount)
     {
         const int chunk = 20;
         // The writer sees the plan only up to the part being written: later parts, the ending and later character
@@ -897,7 +991,7 @@ public sealed class StudioService(
 
         // Each job covers a slice of one part's beats, so every beat is written, in order, with room to breathe.
         var jobs = new List<(int Part, int Count, bool Last, List<string> Beats, int FirstBeat)>();
-        if (panelCount < arc.Parts.Sum(x => x.Panels))
+        if (onlyPart == 0 && panelCount < arc.Parts.Sum(x => x.Panels))
         {
             // Test run: the opening only, i.e. the first beats of part 1 that fit.
             var beats = BeatsOf(arc.Parts[0]);
@@ -908,6 +1002,10 @@ public sealed class StudioService(
         {
             for (var i = 0; i < arc.Parts.Count; i++)
             {
+                if (onlyPart > 0 && i != onlyPart - 1)
+                {
+                    continue;
+                }
                 var beats = BeatsOf(arc.Parts[i]);
                 var chunks = (int)Math.Ceiling(arc.Parts[i].Panels / (double)chunk);
                 var done = 0;
@@ -926,7 +1024,12 @@ public sealed class StudioService(
         {
             var (part, count, last, beats, firstBeat) = jobs[j];
             var x = arc.Parts[part];
-            var sofar = panels.Count == 0
+            var earlier = onlyPart > 1 ? GetEpisode(p, onlyPart - 1)?.Panels : null;
+            var sofar = panels.Count == 0 && earlier is { Count: > 0 }
+                ? "Story so far (end of the previous part): " + string.Join(" ", earlier.TakeLast(8).Select(q => q.Narration))
+                : panels.Count == 0 && part > 0
+                ? $"Earlier parts happened as outlined above. Continue directly from where part {part} ended."
+                : panels.Count == 0
                 ? "Nothing yet: this is the opening, start with a strong hook."
                 : "Story so far (last panels): " + string.Join(" ", panels.TakeLast(8).Select(q => q.Narration));
             var beatList = beats.Count == 0
@@ -944,7 +1047,7 @@ public sealed class StudioService(
                 $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. ",
                 $"Write exactly {count} panels. Follow the story plan; do not skip ahead or repeat earlier panels. ");
             var user = $"{baseUser}\n\nSTORY PLAN SO FAR\n{PlanUpTo(part)}\n\n{sofar}\n\n{task}";
-            await Update(id, e => e.Progress = $"Writing the story: part {part + 1} of {arc.Parts.Count} ({panels.Count} panels so far)", 0);
+            await Update(id, onlyPart, e => e.Progress = $"Writing the story: part {part + 1} of {arc.Parts.Count} ({panels.Count} panels so far)", 0);
             var (json, c) = await ChatJsonAsync(system, user, default, maxTokens: 4000 + count * 250);
             var written = ParsePanels(json).Take(count).ToList();
             written.ForEach(q => q.Part = part + 1);

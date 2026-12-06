@@ -17,7 +17,7 @@ function useHash() {
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const route = useHash().split('/')
+  const route = useHash().split('?')[0].split('/')
 
   useEffect(() => {
     api.status().then(setStatus).catch((e: Error) => setError(e.message))

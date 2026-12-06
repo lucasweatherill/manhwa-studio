@@ -143,12 +143,16 @@ projects.MapGet("/{id}", async (string id, ProjectStore store, IServiceProvider 
         return Results.NotFound();
     }
     // An episode marked as running whose job is gone was interrupted by an app restart.
-    if (p.Episode is { IsRunning: true } && sp.GetService<StudioService>() is { } studio && !studio.IsRunning(id))
+    var anyRunning = p.Episode is { IsRunning: true } || p.PartEpisodes.Values.Any(e => e.IsRunning);
+    if (anyRunning && sp.GetService<StudioService>() is { } studio && !studio.IsRunning(id))
     {
         p = await store.UpdateAsync(id, x =>
         {
-            x.Episode!.Status = "failed";
-            x.Episode.Error = "Interrupted because the app was restarted. Start it again.";
+            foreach (var e in x.PartEpisodes.Values.Append(x.Episode).OfType<Episode>().Where(e => e.IsRunning))
+            {
+                e.Status = "failed";
+                e.Error = "Interrupted because the app was restarted. Start it again.";
+            }
         }, ct);
     }
     return Results.Ok(p);
@@ -280,6 +284,31 @@ projects.MapPut("/{id}/arc", (string id, StoryArc arc, ProjectStore store, Cance
         p.Arc = arc;
     }, ct)));
 
+projects.MapPost("/{id}/arc/restore", (string id, RestoreArc req, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        if (req.Index < 0 || req.Index >= p.ArcHistory.Count)
+        {
+            throw new ArgumentException("No such version.");
+        }
+        var chosen = p.ArcHistory[req.Index];
+        p.ArcHistory.RemoveAt(req.Index);
+        StudioService.Snapshot(p, "Before restoring an earlier version");
+        chosen.CreatedAt = DateTimeOffset.UtcNow; // so the page reloads it
+        p.Arc = chosen;
+    }, ct)));
+
+projects.MapPost("/{id}/arc/fit", (string id, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        if (p.Arc is { Parts.Count: > 0 } arc)
+        {
+            StudioService.Snapshot(p, "Before fitting panels to the target length");
+            StudioService.FitPanels(arc.Parts, p.FullPanelCount, x => x.Locked);
+            arc.CreatedAt = DateTimeOffset.UtcNow;
+        }
+    }, ct)));
+
 projects.MapDelete("/{id}/arc", (string id, ProjectStore store, CancellationToken ct) => Handle(async () =>
     await store.UpdateAsync(id, p => p.Arc = null, ct)));
 
@@ -295,7 +324,7 @@ projects.MapPut("/{id}/characters/{cid}/approve", (string id, string cid, Approv
     }, ct)));
 
 projects.MapPost("/{id}/episode", (string id, StartEpisode req, IServiceProvider sp, CancellationToken ct) =>
-    Studio(sp, s => s.StartEpisodeAsync(id, req.Mode ?? "test", req.AudioOnly ?? false, req.NewStory ?? false, ct)));
+    Studio(sp, s => s.StartEpisodeAsync(id, req.Mode ?? "test", req.AudioOnly ?? false, req.NewStory ?? false, req.Part ?? 0, ct)));
 
 projects.MapGet("/{id}/files/{name}", (string id, string name, ProjectStore store) =>
 {
@@ -399,6 +428,7 @@ internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);
 internal sealed record NewProject(string? Title);
 
 internal sealed record ArcNote(string? Note);
+internal sealed record RestoreArc(int Index);
 internal sealed record ArcDetail(List<int>? Parts);
 internal sealed record StoryUpdate(string? Title, string? Genre, ContentSettings? Content, string? Premise, string? NarrationStyle, int? TargetMinutes, int? WordsPerPanel);
 
@@ -408,4 +438,4 @@ internal sealed record ChooseStyle(int Index);
 
 internal sealed record Approve(bool Approved);
 
-internal sealed record StartEpisode(string? Mode, bool? AudioOnly, bool? NewStory);
+internal sealed record StartEpisode(string? Mode, bool? AudioOnly, bool? NewStory, int? Part);

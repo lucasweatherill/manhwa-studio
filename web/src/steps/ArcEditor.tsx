@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { projects, type ArcPart, type Project, type StoryArc } from '../api'
+import { projects, type ArcPart, type Episode, type Project, type StoryArc } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, Field, SaveBadge, inputClass, useAutosave, usd } from '../ui'
+import { statusLabel } from './EpisodeView'
 
 const paceColour: Record<string, string> = { fast: 'bg-rose-500', medium: 'bg-amber-400', slow: 'bg-sky-400' }
 const paceBorder: Record<string, string> = { fast: 'border-l-rose-500', medium: 'border-l-amber-400', slow: 'border-l-sky-400' }
@@ -26,6 +27,9 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
   const [busy, setBusy] = useState<string | null>(null)
   const [open, setOpen] = useState<Record<number, boolean>>({})
   const [note, setNote] = useState('')
+  const [compact, setCompact] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
+  const [voiceOnly, setVoiceOnly] = useState<Record<number, boolean>>({})
   const saveState = useAutosave(arc, (a) => (a ? projects.saveArc(id, a).then(setProject) : Promise.resolve()), arc !== null)
 
   // A fresh plan from the server replaces the local copy.
@@ -77,6 +81,22 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {arc && <SaveBadge state={saveState} />}
+          {project.arcHistory.length > 0 && (
+            <>
+              <Button
+                variant="secondary"
+                busy={busy === 'undo'}
+                disabled={busy !== null}
+                title={`Go back to: ${project.arcHistory[0].label ?? 'previous version'}`}
+                onClick={() => act('undo', () => projects.restoreArc(id, 0))}
+              >
+                ↶ Undo last change
+              </Button>
+              <Button variant="ghost" onClick={() => setShowHistory(!showHistory)}>
+                {showHistory ? 'Hide versions' : `Versions (${project.arcHistory.length})`}
+              </Button>
+            </>
+          )}
           {!arc && (
             <Button
               onClick={() =>
@@ -127,6 +147,18 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
             {arc.parts.length} parts, {total} panels, about {mins(total).toFixed(1)} minutes
             {total !== target && ` (your target is ${target} panels / ${project.targetMinutes} min)`} · {detailed} of{' '}
             {arc.parts.length} parts detailed · planning so far {usd(arc.costUsd)}
+            {total !== target && (
+              <Button
+                variant="ghost"
+                className="ml-2"
+                busy={busy === 'fit'}
+                disabled={busy !== null}
+                title="Scales the unlocked parts' panel counts so the total matches your target length."
+                onClick={() => act('fit', () => projects.fitArc(id))}
+              >
+                Fit panels to my target
+              </Button>
+            )}
           </p>
           <div className="mb-4 grid gap-2 sm:grid-cols-3">
             {paces.map((p) => (
@@ -139,6 +171,34 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
               </div>
             ))}
           </div>
+
+          {showHistory && (
+            <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <p className="mb-1 text-sm font-semibold">Earlier versions</p>
+              <p className="mb-2 text-xs text-slate-500">
+                A copy is kept before every Opus draft, revision or detail pass, every fit and every restore (the last 20).
+                Restoring one also keeps a copy of the current plan, so nothing is lost.
+              </p>
+              <ul className="divide-y divide-slate-200">
+                {project.arcHistory.map((h, k) => (
+                  <li key={k} className="flex flex-wrap items-center gap-3 py-1.5 text-sm">
+                    <span className="w-40 text-slate-500">{h.savedAt ? new Date(h.savedAt).toLocaleString() : ''}</span>
+                    <span className="flex-1">
+                      {h.label ?? 'Saved version'} · {h.parts.length} parts, {h.parts.reduce((n, x) => n + Number(x.panels), 0)} panels
+                    </span>
+                    <Button
+                      variant="ghost"
+                      busy={busy === `restore-${k}`}
+                      disabled={busy !== null}
+                      onClick={() => act(`restore-${k}`, () => projects.restoreArc(id, k))}
+                    >
+                      Restore
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="mb-4 grid gap-3 md:grid-cols-2">
             <Field label="Logline">
@@ -154,7 +214,67 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
             </div>
           </div>
 
-          <h4 className="mb-2 font-semibold">Outline</h4>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-semibold">Outline</h4>
+            <div className="flex rounded-lg border border-slate-200 text-sm">
+              {[
+                [true, 'Compact'],
+                [false, 'Full'],
+              ].map(([v, label]) => (
+                <button
+                  key={String(label)}
+                  className={`px-3 py-1 ${compact === v ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-50'} rounded-lg`}
+                  onClick={() => setCompact(v as boolean)}
+                >
+                  {label as string}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {compact ? (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-slate-500">
+                  <th className="py-1 pr-2">#</th>
+                  <th className="pr-2">Title</th>
+                  <th className="pr-2">Pace</th>
+                  <th className="pr-2">Panels</th>
+                  <th className="pr-2">What happens</th>
+                  <th className="pr-2">Detail</th>
+                  <th>Episode</th>
+                </tr>
+              </thead>
+              <tbody>
+                {arc.parts.map((p, i) => {
+                  const ep = project.partEpisodes[String(i + 1)]
+                  return (
+                    <tr
+                      key={i}
+                      className="cursor-pointer border-t border-slate-100 align-top hover:bg-slate-50"
+                      onClick={() => {
+                        setCompact(false)
+                        setOpen((o) => ({ ...o, [i]: true }))
+                      }}
+                    >
+                      <td className="py-1.5 pr-2 font-semibold text-slate-500">
+                        {i + 1}
+                        {p.locked && ' 🔒'}
+                      </td>
+                      <td className="pr-2 font-medium">{p.title}</td>
+                      <td className="pr-2">
+                        <span className={`inline-block h-3 w-3 rounded ${paceColour[p.pace] ?? 'bg-slate-400'}`} /> {p.pace}
+                      </td>
+                      <td className="pr-2">{p.panels}</td>
+                      <td className="pr-2 text-slate-600">{outlineOf(p)}</td>
+                      <td className="pr-2">{hasDetail(p) ? '✓' : ''}</td>
+                      <td className="whitespace-nowrap">{ep ? statusLabel[ep.status] ?? ep.status : ''}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          ) : (
           <div className="space-y-3">
             {arc.parts.map((p, i) => {
               const start = arc.parts.slice(0, i).reduce((n, x) => n + Number(x.panels), 0)
@@ -185,6 +305,13 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                       />
                     </Field>
                     <div className="flex gap-1 pb-1">
+                      <Button
+                        variant={p.locked ? 'primary' : 'ghost'}
+                        title={p.locked ? 'Locked: Opus will not change this part. Click to unlock.' : 'Lock this part so Opus keeps it exactly as it is'}
+                        onClick={() => setPart(i, { locked: !p.locked })}
+                      >
+                        {p.locked ? '🔒' : '🔓'}
+                      </Button>
                       <Button variant="ghost" disabled={i === 0} title="Move up" onClick={() => move(i, -1)}>
                         ↑
                       </Button>
@@ -215,7 +342,8 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                     <Button
                       variant={hasDetail(p) ? 'secondary' : 'primary'}
                       busy={busy === `detail-${i}`}
-                      disabled={busy !== null || !outlineOf(p).trim()}
+                      disabled={busy !== null || !outlineOf(p).trim() || p.locked}
+                      title={p.locked ? 'Unlock this part to let Opus change it' : undefined}
                       onClick={() => {
                         if (hasDetail(p) && !confirm('Replace this part\'s details with new ones?')) return
                         act(`detail-${i}`, () => projects.detailArc(id, [i])).then(() => setOpen((o) => ({ ...o, [i]: true })))
@@ -245,6 +373,19 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                     )}
                   </div>
 
+                  <MakePart
+                    projectId={id}
+                    n={i + 1}
+                    ep={project.partEpisodes[String(i + 1)]}
+                    voiceOnly={voiceOnly[i] ?? false}
+                    setVoiceOnly={(v) => setVoiceOnly({ ...voiceOnly, [i]: v })}
+                    busy={busy}
+                    canMake={hasDetail(p) && project.characters.length > 0 && !!project.chosenStyle}
+                    make={(newStory) =>
+                      act(`make-${i}`, () => projects.startEpisode(id, 'test', voiceOnly[i] ?? false, newStory, i + 1))
+                    }
+                  />
+
                   {expanded && (
                     <div className="mt-3 space-y-3 border-t border-slate-100 pt-3">
                       <div className="grid gap-3 md:grid-cols-2">
@@ -264,6 +405,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
               )
             })}
           </div>
+          )}
 
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <div className="rounded-lg border border-dashed border-slate-300 p-3">
@@ -274,7 +416,9 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
-              <p className="mt-1 text-xs text-slate-500">Parts whose title and line don't change keep their details.</p>
+              <p className="mt-1 text-xs text-slate-500">
+                Parts whose title and line don't change keep their details. Locked parts (🔒) are never changed.
+              </p>
               <Button
                 className="mt-2"
                 busy={busy === 'revise'}
@@ -326,5 +470,65 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
         </>
       )}
     </section>
+  )
+}
+
+/** Makes one part on its own, as a video or an MP3, and shows how far it has got. */
+function MakePart(props: {
+  projectId: string
+  n: number
+  ep: Episode | undefined
+  voiceOnly: boolean
+  setVoiceOnly: (v: boolean) => void
+  busy: string | null
+  canMake: boolean
+  make: (newStory: boolean) => Promise<void>
+}) {
+  const { projectId, n, ep, voiceOnly, setVoiceOnly, busy, canMake, make } = props
+  const running = ep?.isRunning ?? false
+  const done = ep?.status === 'done'
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-slate-50 px-2 py-1.5 text-sm">
+      <span className="font-medium">Make this part:</span>
+      <label className="flex items-center gap-1">
+        <input type="radio" checked={!voiceOnly} onChange={() => setVoiceOnly(false)} /> Video
+      </label>
+      <label className="flex items-center gap-1">
+        <input type="radio" checked={voiceOnly} onChange={() => setVoiceOnly(true)} /> Voice only (MP3)
+      </label>
+      <Button
+        variant="secondary"
+        busy={busy === `make-${n - 1}`}
+        disabled={busy !== null || running || !canMake}
+        title={canMake ? undefined : 'Needs detail for this part, a chosen art style and at least one character'}
+        onClick={() => make(false)}
+      >
+        {ep ? (voiceOnly !== ep.audioOnly ? (voiceOnly ? 'Make the MP3' : 'Make the video') : 'Make again') : 'Make part ' + n}
+      </Button>
+      {ep && !running && (
+        <Button
+          variant="ghost"
+          disabled={busy !== null}
+          title="Rewrites this part's story and redraws it, instead of reusing what was made before"
+          onClick={() => {
+            if (confirm('Write this part again from scratch? Its pictures and narration will be made again too.')) make(true)
+          }}
+        >
+          Write it again
+        </Button>
+      )}
+      {ep && (
+        <span className={`text-xs ${ep.status === 'failed' ? 'text-red-700' : 'text-slate-600'}`}>
+          {statusLabel[ep.status] ?? ep.status}
+          {running && ep.progress && `: ${ep.progress}`}
+          {done && ` · ${usd(ep.costUsd)}`}
+        </span>
+      )}
+      {ep && (
+        <a className="text-xs text-indigo-700 hover:underline" href={`#/p/${projectId}/episode?part=${n}`}>
+          {done ? 'Watch or listen' : 'View'}
+        </a>
+      )}
+    </div>
   )
 }

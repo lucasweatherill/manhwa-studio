@@ -63,7 +63,7 @@ export type Character = {
   stages: CharacterStage[]
 }
 export type CharacterStage = { id: string; label: string; fromPart: number; changes: string; portraitFile: string | null }
-export type ArcPart = { title: string; pace: string; panels: number; outline: string; summary: string; beats: string; endsOn: string }
+export type ArcPart = { locked?: boolean; title: string; pace: string; panels: number; outline: string; summary: string; beats: string; endsOn: string }
 export type StoryArc = {
   logline: string
   pacing: string
@@ -72,6 +72,8 @@ export type StoryArc = {
   plannedForPanels: number
   costUsd: number
   createdAt: string
+  label?: string
+  savedAt?: string
 }
 export type Outfit = { name: string; description: string }
 export type EpisodePanel = {
@@ -85,7 +87,8 @@ export type EpisodePanel = {
   beat: string | null
 }
 export type Episode = {
-  mode: 'test' | 'full'
+  mode: 'test' | 'full' | 'part'
+  part: number
   audioOnly: boolean
   audioFile: string | null
   status: 'queued' | 'story' | 'images' | 'voice' | 'video' | 'done' | 'failed'
@@ -112,6 +115,8 @@ export type Project = {
   wordsPerPanel: number
   keyScene: string | null
   arc: StoryArc | null
+  arcHistory: StoryArc[]
+  partEpisodes: Record<string, Episode>
   styles: StyleOption[]
   chosenStyle: number | null
   characters: Character[]
@@ -158,7 +163,9 @@ export const projects = {
   detailArc: (id: string, parts?: number[]) => post<Project>(`${P(id)}/arc/detail`, { parts }),
   approvePortrait: (id: string, cid: string, approved: boolean) =>
     put<Project>(`${P(id)}/characters/${cid}/approve`, { approved }),
-  startEpisode: (id: string, mode: 'test' | 'full', audioOnly = false, newStory = false) =>
-    post<Project>(`${P(id)}/episode`, { mode, audioOnly, newStory }),
+  startEpisode: (id: string, mode: 'test' | 'full', audioOnly = false, newStory = false, part = 0) =>
+    post<Project>(`${P(id)}/episode`, { mode, audioOnly, newStory, part }),
+  restoreArc: (id: string, index: number) => post<Project>(`${P(id)}/arc/restore`, { index }),
+  fitArc: (id: string) => post<Project>(`${P(id)}/arc/fit`),
   file: (id: string, name: string) => `${P(id)}/files/${encodeURIComponent(name)}`,
 }

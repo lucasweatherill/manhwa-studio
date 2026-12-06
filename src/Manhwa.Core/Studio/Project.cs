@@ -26,6 +26,12 @@ public sealed class Project
     public int? ChosenStyle { get; set; }
     public List<Character> Characters { get; set; } = [];
     public Episode? Episode { get; set; }
+
+    /// <summary>Episodes made one arc part at a time, keyed by part number (1-based).</summary>
+    public Dictionary<int, Episode> PartEpisodes { get; set; } = [];
+
+    /// <summary>Earlier versions of the arc, newest first, for undo.</summary>
+    public List<StoryArc> ArcHistory { get; set; } = [];
     public decimal SpentUsd { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -123,6 +129,11 @@ public sealed class StoryArc
     public int PlannedForPanels { get; set; }
     public decimal CostUsd { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>What made this version, shown in the history (e.g. "Revised: make it darker").</summary>
+    public string Label { get; set; } = "";
+
+    public DateTimeOffset SavedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
 public sealed class ArcPart
@@ -134,6 +145,9 @@ public sealed class ArcPart
 
     /// <summary>Panels this part gets; the parts add up to the full episode.</summary>
     public int Panels { get; set; }
+
+    /// <summary>Locked parts are left exactly as they are by redrafts, revisions and "add detail to all".</summary>
+    public bool Locked { get; set; }
 
     /// <summary>One-line outline of the part: the structure the creator shapes first.</summary>
     public string Outline { get; set; } = "";
@@ -170,8 +184,11 @@ public sealed class OutfitOption
 
 public sealed class Episode
 {
-    /// <summary>"test" (5 panels) or "full".</summary>
+    /// <summary>"test" (5 panels), "full", or "part" (one arc part).</summary>
     public string Mode { get; set; } = "test";
+
+    /// <summary>The arc part (1-based) for a part episode; 0 otherwise.</summary>
+    public int Part { get; set; }
 
     /// <summary>Narration only: no panel images or video, one MP3 to listen to.</summary>
     public bool AudioOnly { get; set; }
