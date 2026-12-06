@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Manhwa.Spike;
+namespace Manhwa.Core;
 
 public sealed class OpenRouterException(int status, string body)
     : Exception($"OpenRouter returned HTTP {status}: {Truncate(body, 800)}")
@@ -28,11 +28,13 @@ public sealed class OpenRouterClient : IDisposable
 {
     private readonly HttpClient _http;
 
-    public OpenRouterClient(string apiKey)
+    public const string DefaultBaseUrl = "https://openrouter.ai/api/v1/";
+
+    public OpenRouterClient(string apiKey, string? baseUrl = null)
     {
         _http = new HttpClient
         {
-            BaseAddress = new Uri("https://openrouter.ai/api/v1/"),
+            BaseAddress = new Uri(string.IsNullOrWhiteSpace(baseUrl) ? DefaultBaseUrl : baseUrl.TrimEnd('/') + "/"),
             Timeout = TimeSpan.FromMinutes(5),
         };
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);

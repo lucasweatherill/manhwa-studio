@@ -5,6 +5,17 @@ GLM 5.3 for the story, FLUX 3.1 Image for art, Fish Audio S3 Pro or Qwen TTS for
 
 The full plan (features, architecture, pipeline, data model, costs, roadmap) lives in the project's plan doc.
 
+## Web app (voice picker so far)
+
+```powershell
+dotnet user-secrets set OpenRouter:ApiKey sk-or-... --project src/Manhwa.Api   # once; stored outside the repo
+dotnet run --project src/Manhwa.Api
+```
+
+It opens http://localhost:5180 in your browser. The first build also builds the React + Tailwind front end, so it needs [Node.js](https://nodejs.org) (`winget install OpenJS.NodeJS.LTS`). After changing the front end, run `npm run build` in `web/`, or `npm run dev` for hot reload on http://localhost:5173.
+
+**Voices page:** lists the Fish Audio S3 Pro voices, records an 8-second sample of a voice the first time you play it, and stores it in `data/voices/`. Stored samples replay for free and are never recorded again. "Use this voice" saves your choice to `data/settings.json`, which the spike also uses.
+
 ## Phase 0 spike
 
 `src/Manhwa.Spike` is a console app that checks every model and the video pipeline end to end before the main build, and logs what each call really costs.
@@ -48,11 +59,7 @@ Expected spend is about $0.35 to $0.45.
 dotnet run --project src/Manhwa.Spike -- voices
 ```
 
-This lists the Fish Audio S3 Pro voices OpenRouter offers and records the same 8-second line in up to 12 of them (pass a number after `voices` to change that). Open `out/voices-<date-time>/index.html` to listen side by side, then use the id of the one you like:
-
-```powershell
-$env:VOICE = "<voice id>"
-```
+This records the same 8-second line in up to 12 voices (pass a number after `voices` to change that) into the shared `data/voices/` store, skipping any already recorded. Listen and choose in the web app's Voices page; the spike then uses that voice. `$env:VOICE = "<voice id>"` overrides it.
 
 Free models allow 20 requests a minute and 50 a day until your account has bought $10 of credits, so keep the sample count modest.
 

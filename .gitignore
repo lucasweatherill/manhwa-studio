@@ -5,3 +5,6 @@ out/
 .vscode/
 *.user
 .env
+data/
+node_modules/
+src/Manhwa.Api/wwwroot/

@@ -12,6 +12,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Manhwa.Core;
 using Manhwa.Spike;
 
 var apiKey = Environment.GetEnvironmentVariable("OPENROUTER_API_KEY");
@@ -27,9 +28,8 @@ var settings = Settings.FromEnvironment();
 if (args.Length > 0 && args[0].Equals("voices", StringComparison.OrdinalIgnoreCase))
 {
     var max = args.Length > 1 && int.TryParse(args[1], out var m) ? m : 12;
-    var voicesDir = Path.GetFullPath(Path.Combine("out", "voices-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)));
     using var voiceClient = new OpenRouterClient(apiKey);
-    return await VoiceSamples.RunAsync(voiceClient, settings.VoiceModel, voicesDir, max);
+    return await VoiceSamples.RunAsync(voiceClient, settings.VoiceModel, Path.GetFullPath("data"), max);
 }
 
 var outDir = Path.GetFullPath(args.Length > 0 && !string.IsNullOrWhiteSpace(args[0])
@@ -88,7 +88,9 @@ try
 
     // 3. Voice
     Console.WriteLine($"\n[3/5] Voice with {settings.VoiceModel} (and {settings.AltVoiceModel} for comparison)");
-    var voice = settings.Voice ?? await DiscoverVoiceAsync(openRouter, settings.VoiceModel, outDir);
+    // Voice: VOICE env var, else the one chosen in the web app (data/settings.json), else the first listed.
+    var voice = settings.Voice ?? new AppSettingsStore(Path.GetFullPath("data")).Load().Voice
+                ?? await DiscoverVoiceAsync(openRouter, settings.VoiceModel, outDir);
     var audioPaths = new List<string>();
     for (var i = 0; i < story.Panels.Count; i++)
     {
