@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { inputClass } from '../ui'
 
-/** Popular manhwa (Korean), manga (Japanese) and manhua (Chinese) genres, grouped for picking one main genre. */
+/** Popular manhwa (Korean), manga (Japanese) and manhua (Chinese) genres, grouped; pick any number. */
 export const genreGroups: { name: string; items: string[] }[] = [
   {
     name: 'Action and fantasy',
@@ -41,29 +41,48 @@ export const themes = [
 
 const allGenres = genreGroups.flatMap((g) => g.items)
 
-/** The genre is stored as one string, "Main genre, theme, theme, own words", and sent to the story prompts as is. */
+/**
+ * Stored as one string and sent to the story and art prompts as is:
+ * "Genres: A, B. Themes and tropes: X, Y. Also: own words". Older plain lists ("A, X, own") still load.
+ */
 function parse(value: string) {
-  const parts = value.split(',').map((s) => s.trim()).filter(Boolean)
-  const genre = parts.find((p) => allGenres.includes(p)) ?? ''
-  const picked = parts.filter((p) => themes.includes(p))
-  const own = parts.filter((p) => p !== genre && !themes.includes(p)).join(', ')
-  return { genre, picked, own }
+  const structured = /Genres?:|Themes and tropes:|Also:/.test(value)
+  const own = structured
+    ? (value.match(/Also:\s*(.*)$/)?.[1] ?? '').replace(/\.$/, '')
+    : value
+        .split(',')
+        .map((s) => s.trim())
+        .filter((p) => p && !allGenres.includes(p) && !themes.includes(p))
+        .join(', ')
+  const body = structured ? value.replace(/Also:.*$/, '') : value
+  const has = (item: string) => body.split(/[,.]/).map((s) => s.replace(/^.*?:/, '').trim()).includes(item)
+  return { genres: allGenres.filter(has), picked: themes.filter(has), own }
 }
+
+function compose(genres: string[], picked: string[], own: string) {
+  const parts = []
+  if (genres.length) parts.push(`Genres: ${genres.join(', ')}.`)
+  if (picked.length) parts.push(`Themes and tropes: ${picked.join(', ')}.`)
+  if (own.trim()) parts.push(`Also: ${own.trim()}`)
+  return parts.join(' ')
+}
+
+const toggle = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item])
 
 export default function GenrePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const initial = parse(value)
-  const [genre, setGenre] = useState(initial.genre)
+  const [genres, setGenres] = useState<string[]>(initial.genres)
   const [picked, setPicked] = useState<string[]>(initial.picked)
   const [own, setOwn] = useState(initial.own)
 
-  function update(next: { genre?: string; picked?: string[]; own?: string }) {
-    const g = next.genre ?? genre
+  function update(next: { genres?: string[]; picked?: string[]; own?: string }) {
+    const g = next.genres ?? genres
     const t = next.picked ?? picked
     const o = next.own ?? own
-    setGenre(g)
+    setGenres(g)
     setPicked(t)
     setOwn(o)
-    onChange([g, ...t, o.trim()].filter(Boolean).join(', '))
+    onChange(compose(g, t, o))
   }
 
   const chip = (on: boolean) =>
@@ -72,7 +91,7 @@ export default function GenrePicker({ value, onChange }: { value: string; onChan
   return (
     <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
       <div>
-        <p className="mb-2 text-sm font-medium text-slate-700">Main genre (pick one)</p>
+        <p className="mb-2 text-sm font-medium text-slate-700">Genres (pick any; the first one leads)</p>
         <div className="space-y-3">
           {genreGroups.map((g) => (
             <div key={g.name}>
@@ -82,9 +101,10 @@ export default function GenrePicker({ value, onChange }: { value: string; onChan
                   <button
                     key={item}
                     type="button"
-                    className={chip(genre === item)}
-                    onClick={() => update({ genre: genre === item ? '' : item })}
+                    className={chip(genres.includes(item))}
+                    onClick={() => update({ genres: toggle(genres, item) })}
                   >
+                    {genres.includes(item) && genres.length > 1 ? `${genres.indexOf(item) + 1}. ` : ''}
                     {item}
                   </button>
                 ))}
@@ -103,7 +123,7 @@ export default function GenrePicker({ value, onChange }: { value: string; onChan
                 key={t}
                 type="button"
                 className={chip(on)}
-                onClick={() => update({ picked: on ? picked.filter((x) => x !== t) : [...picked, t] })}
+                onClick={() => update({ picked: toggle(picked, t) })}
               >
                 {t}
               </button>

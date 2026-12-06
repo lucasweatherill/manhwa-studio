@@ -37,7 +37,7 @@ public sealed class StudioService(
             "prompt: a complete art-style description for an image model in 30 to 50 words: line work, colour palette, lighting, " +
             "rendering (cel-shaded, painterly, ink-heavy...), mood, and the manhwa or manga look it resembles. No characters, no plot. " +
             Prompts.ContentRules;
-        var user = $"Title: {p.Title}\nGenre: {p.Genre}\nNarration style: {p.NarrationStyle}\nPremise: {p.Premise}";
+        var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nNarration style: {p.NarrationStyle}\nPremise: {p.Premise}";
         var (json, cost) = await ChatJsonAsync(system, user, ct);
 
         var styles = (json["styles"] as JsonArray ?? [])
@@ -98,7 +98,7 @@ public sealed class StudioService(
             "outfit: their everyday clothing, designed from the story's setting, era, climate and genre, in one phrase. " +
             "traits: 2 to 4 short visual or personality tags. " + Prompts.ContentRules;
         var existing = p.Characters.Count == 0 ? "none" : string.Join("; ", p.Characters.Select(c => c.Describe()));
-        var user = $"Title: {p.Title}\nGenre: {p.Genre}\nPremise: {p.Premise}\nCharacters already defined: {existing}";
+        var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nPremise: {p.Premise}\nCharacters already defined: {existing}";
         var (json, cost) = await ChatJsonAsync(system, user, ct);
 
         var suggested = (json["characters"] as JsonArray ?? []).Select(c => new Character
@@ -142,7 +142,7 @@ public sealed class StudioService(
             var (json, outfitCost) = await ChatJsonAsync(
                 "Reply with one JSON object only: {\"outfit\": string}. Design this character's everyday outfit from the story's " +
                 "setting, era, climate and genre, in one phrase. " + Prompts.ContentRules,
-                $"Genre: {p.Genre}\nPremise: {p.Premise}\nCharacter: {c.Describe()}, role: {c.Role}", ct);
+                $"Genre and themes: {p.Genre}\nPremise: {p.Premise}\nCharacter: {c.Describe()}, role: {c.Role}", ct);
             c.Outfit = Str(json["outfit"]) ?? "";
             cost += outfitCost;
         }
@@ -234,7 +234,7 @@ public sealed class StudioService(
             var cast = p.Characters.Count == 0
                 ? "No predefined characters."
                 : string.Join("\n", p.Characters.Select(c => $"- {c.Describe()} (role: {c.Role})"));
-            var user = $"Title: {p.Title}\nGenre: {p.Genre}\nPremise: {p.Premise}\nMain characters:\n{cast}";
+            var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nPremise: {p.Premise}\nMain characters:\n{cast}";
             var (json, storyCost) = await ChatJsonAsync(system, user, default);
 
             var panels = (json["panels"] as JsonArray ?? []).Select(n => new EpisodePanel
