@@ -33,10 +33,13 @@ public sealed class StudioService(
         const string system =
             "You are the art director for a manhwa YouTube channel. Reply with one JSON object only, no markdown: " +
             "{\"key_scene\": string, \"styles\": [{\"name\": string, \"pitch\": string, \"prompt\": string}]} with exactly 4 styles. " +
-            "key_scene: one vivid, calm visual moment from the premise (setting and mood, no violence), one sentence for an image model. " +
+            "key_scene: one calm establishing moment from the very start of the story, before anything extraordinary happens " +
+            "(a place, its mood and lighting, ordinary people), one sentence for an image model. No powers, screens, interfaces, " +
+            "monsters or magic, since this image is used as the style reference for every panel. " +
             "styles: 4 clearly different art directions that suit the theme. name: 2 to 4 words. pitch: one short sentence for the creator. " +
             "prompt: a complete art-style description for an image model in 30 to 50 words: line work, colour palette, lighting, " +
-            "rendering (cel-shaded, painterly, ink-heavy...), mood, and the manhwa or manga look it resembles. No characters, no plot. " +
+            "rendering (cel-shaded, painterly, ink-heavy...), mood, and the manhwa or manga look it resembles. Rendering only: " +
+            "no characters, plot, objects, props, screens, interfaces, effects or settings. " +
             Prompts.ContentRules;
         var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nNarration style: {p.NarrationStyle}\nPremise: {p.Premise}";
         var (json, cost) = await ChatJsonAsync(system, user, ct);
@@ -523,7 +526,7 @@ public sealed class StudioService(
                 "keep outfits consistent within a scene and change them only when the story moves to a new time or place. " +
                 "image_prompt: what is visible in the panel (setting, action, expressions, camera), in English, no dialogue, no text. " +
                 $"narration: {Math.Max(8, p.WordsPerPanel - 3)} to {p.WordsPerPanel + 3} words of narration in this style: {Prompts.Narration(p.NarrationStyle)} " +
-                "in present tense, written to be read aloud. " + Prompts.ContentRules;
+                "in present tense, written to be read aloud. " + Prompts.NoFutureKnowledge + Prompts.ContentRules;
             var cast = p.Characters.Count == 0
                 ? "No predefined characters."
                 : string.Join("\n", p.Characters.Select(c =>
@@ -660,7 +663,7 @@ public sealed class StudioService(
                         : " Characters: " + string.Join("; ", inPanel.Select(c =>
                             c.Describe(OutfitFor(c)) + (c.StageAt(panel.Part) is { } st ? $", now changed: {st.Changes}" : ""))) +
                           ". Each character must match their reference portrait (face, hair, body); clothing as described.";
-                    var prompt = $"{style.Prompt}. {panel.Shot} shot. {panel.ImagePrompt}.{who} {Prompts.ImageGuard}";
+                    var prompt = $"{style.Prompt}. {panel.Shot} shot. {panel.ImagePrompt}.{who} {Prompts.ReferenceUse}{Prompts.ImageGuard}";
                     var quality = inPanel.Count >= 2 ? "high" : "low";
                     var img = await WithRetry(() => client.ImageAsync(models.ImageModel, prompt, "16:9", "1K", quality, refs));
                     var file = $"ep-panel-{i + 1:000}.png";
@@ -769,12 +772,15 @@ public sealed class StudioService(
         string id, Project p, StoryArc arc, string baseSystem, string baseUser, int panelCount)
     {
         const int chunk = 20;
-        var plan = $"Logline: {arc.Logline}\nPacing: {arc.Pacing}\n" +
-                   string.Join("\n", arc.Parts.Select((x, i) =>
-                       $"Part {i + 1}: {x.Title} ({x.Panels} panels, {x.Pace} pace). {x.Summary} Beats: {x.Beats.Replace("\n", "; ")}. Ends on: {x.EndsOn}")) +
-                   $"\nEnding: {arc.Ending}" +
-                   string.Concat(p.Characters.SelectMany(c => c.Stages.Select(st =>
-                       $"\nFrom part {st.FromPart}, {c.Name} changes ({st.Label}): {st.Changes}")));
+        // The writer sees the plan only up to the part being written: later parts, the ending and later character
+        // changes are withheld, so nothing from the future leaks into the text or the image prompts.
+        string PlanUpTo(int part) =>
+            string.Join("\n", arc.Parts.Take(part + 1).Select((x, i) =>
+                $"Part {i + 1}: {x.Title} ({x.Panels} panels, {x.Pace} pace). {x.Summary}" +
+                (i < part ? $" (already written; ended on: {x.EndsOn})" : ""))) +
+            (part < arc.Parts.Count - 1 ? "\n(Later parts exist but are deliberately not shown. Do not anticipate them.)" : "") +
+            string.Concat(p.Characters.SelectMany(c => c.Stages.Where(st => st.FromPart <= part + 1).Select(st =>
+                $"\nFrom part {st.FromPart}, {c.Name} looks different ({st.Label}): {st.Changes}")));
         static List<string> BeatsOf(ArcPart part) =>
             part.Beats.Split('\n').Select(b => b.Trim().TrimStart('-', '*', ' ')).Where(b => b.Length > 0).ToList();
 
@@ -823,10 +829,10 @@ public sealed class StudioService(
                        $"Part summary: {x.Summary}\n{beatList}\n" +
                        (last ? $"End the last panel on this hook: {x.EndsOn}" : "Do not end the part yet; stop mid-part with forward momentum.") +
                        "\nFor each panel, set \"beat\" to the number of the beat it shows.";
-            var system = baseSystem.Replace("Write exactly", "Write exactly").Replace(
+            var system = baseSystem.Replace(
                 $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. ",
                 $"Write exactly {count} panels. Follow the story plan; do not skip ahead or repeat earlier panels. ");
-            var user = $"{baseUser}\n\nSTORY PLAN\n{plan}\n\n{sofar}\n\n{task}";
+            var user = $"{baseUser}\n\nSTORY PLAN SO FAR\n{PlanUpTo(part)}\n\n{sofar}\n\n{task}";
             await Update(id, e => e.Progress = $"Writing the story: part {part + 1} of {arc.Parts.Count} ({panels.Count} panels so far)", 0);
             var (json, c) = await ChatJsonAsync(system, user, default, maxTokens: 4000 + count * 250);
             var written = ParsePanels(json).Take(count).ToList();

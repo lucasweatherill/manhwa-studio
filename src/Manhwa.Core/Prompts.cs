@@ -4,6 +4,19 @@ namespace Manhwa.Core;
 public static class Prompts
 {
     /// <summary>Added to every image prompt.</summary>
+    /// <summary>Stops the writer leaking later story events into panels (text and image prompts).</summary>
+    public const string NoFutureKnowledge =
+        "NO FUTURE KNOWLEDGE: write every panel strictly from what exists and has happened up to that exact moment. " +
+        "image_prompt must describe only what is physically present at that instant: no objects, screens, interfaces, " +
+        "powers, auras, weapons, creatures, injuries, outfits, places or characters that have not yet appeared in the story " +
+        "so far. Narration must not reveal, hint at or foreshadow later events (no \"little did he know\", no \"this would " +
+        "change everything\" unless it just did). Something new enters the story only in the panel where it happens. ";
+
+    /// <summary>Tells the image model what the reference images are for, so their content doesn't leak into panels.</summary>
+    public const string ReferenceUse =
+        "Use the reference images only for art style and for each character's face, hair and body; do not copy their " +
+        "backgrounds, objects, screens or effects. Draw only what this prompt describes. ";
+
     public const string ImageGuard =
         "No text, no speech bubbles, no captions, no watermark. Characters fully clothed, neutral camera angle, " +
         "no blood or gore.";
