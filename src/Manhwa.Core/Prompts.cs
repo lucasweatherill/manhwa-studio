@@ -3,7 +3,6 @@ namespace Manhwa.Core;
 /// <summary>Prompt fragments shared by every generation step.</summary>
 public static class Prompts
 {
-    /// <summary>Added to every image prompt.</summary>
     /// <summary>Stops the writer leaking later story events into panels (text and image prompts).</summary>
     public const string NoFutureKnowledge =
         "NO FUTURE KNOWLEDGE: write every panel strictly from what exists and has happened up to that exact moment. " +
@@ -17,6 +16,7 @@ public static class Prompts
         "Use the reference images only for art style and for each character's face, hair and body; do not copy their " +
         "backgrounds, objects, screens or effects. Draw only what this prompt describes. ";
 
+    /// <summary>Added to every image prompt in YouTube-safe mode.</summary>
     public const string ImageGuard =
         "No text, no speech bubbles, no captions, no watermark. Characters fully clothed, neutral camera angle, " +
         "no blood or gore.";
@@ -57,4 +57,64 @@ public static class Prompts
 
     public static string Narration(string style) =>
         NarrationStyles.TryGetValue(style.Trim(), out var guide) ? $"{style} ({guide})." : $"{style}.";
+
+    /// <summary>Hard limits that apply in every mode.</summary>
+    public const string AlwaysRules =
+        "ABSOLUTE LIMITS (never relaxed): every character in any sexual, intimate or suggestive content is an adult aged 18 or " +
+        "over and drawn as an adult; characters under 18 never appear in sexual, suggestive or revealing content, framing or " +
+        "outfits; sexual content is always between consenting adults; no real people; no sexual violence shown as sexual. ";
+
+    /// <summary>The story rules for a project: YouTube-safe, or the mature options the creator chose.</summary>
+    public static string Rules(ContentSettings c)
+    {
+        if (c.YouTubeSafe)
+        {
+            return AlwaysRules + ContentRules;
+        }
+        var parts = new List<string> { "CONTENT RULES: this story is for an adult audience, not for YouTube ads. " };
+        parts.Add(c.Romance switch
+        {
+            "explicit" => "Romance and sex: intimate and sexual scenes between adults may be written explicitly in the narration; " +
+                          "keep image prompts to suggestive framing without explicit nudity or sex acts. ",
+            "suggestive" => "Romance: sensual, intimate romance and sexual tension are welcome; sex may be implied with a fade to " +
+                            "black, and descriptions can be suggestive but not explicit. ",
+            _ => "Romance: kissing and attraction only; no sex. ",
+        });
+        parts.Add(c.RevealingOutfits
+            ? "Adult characters may wear revealing, skimpy or form-fitting outfits and be framed attractively. "
+            : "Outfits stay modest. ");
+        parts.Add(c.GraphicViolence
+            ? "Violence and death may be shown directly and graphically, with blood, wounds and on-panel deaths, when the story needs it. "
+            : "Violence shows impact but not gore; deaths are mostly implied. ");
+        parts.Add(c.StrongLanguage ? "Strong language is allowed where it fits a character. " : "Language stays mild. ");
+        return AlwaysRules + string.Concat(parts);
+    }
+
+    /// <summary>The image guard for a project; strict for any panel that shows a character under 18.</summary>
+    public static string Guard(ContentSettings c, bool minorPresent = false)
+    {
+        if (c.YouTubeSafe || minorPresent)
+        {
+            return ImageGuard + (minorPresent && !c.YouTubeSafe ? " Everyone modestly dressed, nothing suggestive." : "");
+        }
+        var guard = "No text, no speech bubbles, no captions, no watermark. All characters are adults. ";
+        guard += c.RevealingOutfits || c.Romance != "none"
+            ? "Revealing outfits and sensual poses are allowed; no explicit nudity. "
+            : "Characters clothed. ";
+        guard += c.GraphicViolence ? "Blood and injuries may be shown." : "No gore.";
+        return guard;
+    }
+}
+
+/// <summary>What a story may contain. YouTube-safe (the default) uses <see cref="Prompts.ContentRules"/>.</summary>
+public sealed class ContentSettings
+{
+    public bool YouTubeSafe { get; set; } = true;
+
+    /// <summary>none, suggestive or explicit.</summary>
+    public string Romance { get; set; } = "none";
+
+    public bool RevealingOutfits { get; set; }
+    public bool GraphicViolence { get; set; }
+    public bool StrongLanguage { get; set; }
 }

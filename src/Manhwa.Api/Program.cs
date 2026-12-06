@@ -159,6 +159,11 @@ projects.MapPut("/{id}", (string id, StoryUpdate req, ProjectStore store, Cancel
     {
         p.Title = string.IsNullOrWhiteSpace(req.Title) ? p.Title : req.Title.Trim();
         p.Genre = req.Genre?.Trim() ?? p.Genre;
+        if (req.Content is { } content)
+        {
+            content.Romance = content.Romance is "suggestive" or "explicit" ? content.Romance : "none";
+            p.Content = content;
+        }
         p.Premise = req.Premise?.Trim() ?? p.Premise;
         p.NarrationStyle = req.NarrationStyle?.Trim() ?? p.NarrationStyle;
         p.TargetMinutes = Math.Clamp(req.TargetMinutes ?? p.TargetMinutes, 1, 600);
@@ -387,7 +392,7 @@ internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);
 
 internal sealed record NewProject(string? Title);
 
-internal sealed record StoryUpdate(string? Title, string? Genre, string? Premise, string? NarrationStyle, int? TargetMinutes, int? WordsPerPanel);
+internal sealed record StoryUpdate(string? Title, string? Genre, ContentSettings? Content, string? Premise, string? NarrationStyle, int? TargetMinutes, int? WordsPerPanel);
 
 internal sealed record StyleEdit(string? Name, string? Prompt);
 

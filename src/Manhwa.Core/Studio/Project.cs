@@ -10,6 +10,9 @@ public sealed class Project
     public string Genre { get; set; } = "Sci-fi action";
     public string Premise { get; set; } = "";
     public string NarrationStyle { get; set; } = "Hype recap";
+
+    /// <summary>YouTube-safe by default; mature options when switched off.</summary>
+    public ContentSettings Content { get; set; } = new();
     public int TargetMinutes { get; set; } = 10;
     public int WordsPerPanel { get; set; } = 22;
 

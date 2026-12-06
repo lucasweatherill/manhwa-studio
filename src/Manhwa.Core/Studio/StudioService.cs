@@ -30,7 +30,7 @@ public sealed class StudioService(
     {
         var p = await Load(id, ct);
         RequirePremise(p);
-        const string system =
+        var system =
             "You are the art director for a manhwa YouTube channel. Reply with one JSON object only, no markdown: " +
             "{\"key_scene\": string, \"styles\": [{\"name\": string, \"pitch\": string, \"prompt\": string}]} with exactly 4 styles. " +
             "key_scene: one calm establishing moment from the very start of the story, before anything extraordinary happens " +
@@ -40,7 +40,7 @@ public sealed class StudioService(
             "prompt: a complete art-style description for an image model in 30 to 50 words: line work, colour palette, lighting, " +
             "rendering (cel-shaded, painterly, ink-heavy...), mood, and the manhwa or manga look it resembles. Rendering only: " +
             "no characters, plot, objects, props, screens, interfaces, effects or settings. " +
-            Prompts.ContentRules;
+            Prompts.Rules(p.Content);
         var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nNarration style: {p.NarrationStyle}\nPremise: {p.Premise}";
         var (json, cost) = await ChatJsonAsync(system, user, ct);
 
@@ -71,7 +71,7 @@ public sealed class StudioService(
     {
         var p = await Load(id, ct);
         var style = index >= 0 && index < p.Styles.Count ? p.Styles[index] : throw new ArgumentException("No such style.");
-        var prompt = $"{style.Prompt}. Scene: {p.KeyScene ?? p.Premise}. {Prompts.ImageGuard}";
+        var prompt = $"{style.Prompt}. Scene: {p.KeyScene ?? p.Premise}. {Prompts.Guard(p.Content)}";
         var img = await client.ImageAsync(models.ImageModel, prompt, "16:9", "1K", "low", null, ct);
         var file = $"style-{index}-{Stamp()}.png";
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
@@ -100,7 +100,7 @@ public sealed class StudioService(
             "\"traits\": string, \"outfit\": string}]}. " +
             $"Propose 3 to {Math.Min(5, room)} main characters that the story needs. " +
             "outfit: their everyday clothing, designed from the story's setting, era, climate and genre, in one phrase. " +
-            "traits: 2 to 4 short visual or personality tags. " + Prompts.ContentRules;
+            "traits: 2 to 4 short visual or personality tags. " + Prompts.Rules(p.Content);
         var existing = p.Characters.Count == 0 ? "none" : string.Join("; ", p.Characters.Select(c => c.Describe()));
         var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nPremise: {p.Premise}\nCharacters already defined: {existing}";
         var (json, cost) = await ChatJsonAsync(system, user, ct);
@@ -150,7 +150,7 @@ public sealed class StudioService(
         {
             var (json, outfitCost) = await ChatJsonAsync(
                 "Reply with one JSON object only: {\"outfit\": string}. Design this character's everyday outfit from the story's " +
-                "setting, era, climate and genre, in one phrase. " + Prompts.ContentRules,
+                "setting, era, climate and genre, in one phrase. " + Prompts.Rules(p.Content),
                 $"Genre and themes: {p.Genre}\nPremise: {p.Premise}\nCharacter: {c.Describe()}, role: {c.Role}", ct);
             c.Outfit = Str(json["outfit"]) ?? "";
             cost += outfitCost;
@@ -159,7 +159,7 @@ public sealed class StudioService(
         var refs = style.SampleFile is { } sample ? new List<string> { await DataUrl(id, sample, ct) } : null;
         var prompt =
             $"{style.Prompt}. Character reference portrait of {c.Describe()}. Upper body, facing the viewer, neutral expression, " +
-            $"plain light grey background, drawn in the same art style as the reference image. {Prompts.ImageGuard}";
+            $"plain light grey background, drawn in the same art style as the reference image. {Prompts.Guard(p.Content, c.Age < 18)}";
         var img = await client.ImageAsync(models.ImageModel, prompt, "3:4", "1K", "low", refs, ct);
         var file = $"portrait-{c.Id}-{Stamp()}.png";
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
@@ -196,7 +196,7 @@ public sealed class StudioService(
             "for example combat or work gear, formal or ceremonial wear, casual home or sleepwear, a disguise or uniform, " +
             "or a power-up form. Pick what suits the genre, era and the character's role. " +
             "name: 1 to 3 words. description: one visual phrase with garments, colours, materials and accessories, " +
-            "distinct in silhouette and colour from the other outfits. " + Prompts.ContentRules,
+            "distinct in silhouette and colour from the other outfits. " + Prompts.Rules(p.Content),
             $"Genre and themes: {p.Genre}\nPremise: {p.Premise}\nCharacter: {c.Describe()}, role: {c.Role}", ct);
         var outfits = (json["outfits"] as JsonArray ?? [])
             .Select(o => new OutfitOption { Name = Str(o?["name"]) ?? "", Description = Str(o?["description"]) ?? "" })
@@ -242,7 +242,7 @@ public sealed class StudioService(
                 "Top row: full-body turnaround, front view, three-quarter view, side view and back view, standing relaxed. " +
                 "Bottom left: six head-and-shoulders expressions: neutral, smiling, angry, shocked, sad, determined. " +
                 "Bottom right: three full-body action poses that suit their role: walking, running, and a dynamic signature pose. " +
-                $"Identical face, hair, body proportions and outfit in every drawing. {Prompts.ImageGuard}";
+                $"Identical face, hair, body proportions and outfit in every drawing. {Prompts.Guard(p.Content, c.Age < 18)}";
         }
         else if (page == "outfits")
         {
@@ -256,7 +256,7 @@ public sealed class StudioService(
                 $"{style.Prompt}. Outfit sheet: {outfits.Count} full-body front views of the same character standing side by side, " +
                 $"left to right, each wearing a different outfit: {list}. Character: {c.Describe(null)}. " +
                 "The same person as the first reference image, in the art style of the second. Identical face, hair and body " +
-                $"proportions in every figure, neutral standing pose, plain light grey background, evenly spaced. {Prompts.ImageGuard}";
+                $"proportions in every figure, neutral standing pose, plain light grey background, evenly spaced. {Prompts.Guard(p.Content, c.Age < 18)}";
         }
         else
         {
@@ -303,7 +303,7 @@ public sealed class StudioService(
             $"{style.Prompt}. Character reference portrait of {c.Describe()}, later in the story: {stage.Changes}. " +
             "Clearly the same person as the first reference image (same face shape, eye colour and identity), with these changes " +
             "shown clearly. Upper body, facing the viewer, neutral expression, plain light grey background, in the art style of " +
-            $"the second reference image. {Prompts.ImageGuard}";
+            $"the second reference image. {Prompts.Guard(p.Content, c.Age < 18)}";
         var img = await client.ImageAsync(models.ImageModel, prompt, "3:4", "1K", "low", refs, ct);
         var file = $"stage-{c.Id}-{stage.Id}-{Stamp()}.png";
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
@@ -346,7 +346,7 @@ public sealed class StudioService(
             "from_part: the part (1-based) from which the new look applies. label: 2 to 4 words. changes: one visual phrase " +
             "describing only what is different from their starting look (body, face, hair, posture, aura, signature clothing). " +
             "Only include real, lasting changes the story needs; an empty list is fine. " +
-            "Use the defined characters, and their names, where they fit. " + Prompts.ContentRules;
+            "Use the defined characters, and their names, where they fit. " + Prompts.Rules(p.Content);
         var cast = p.Characters.Count == 0
             ? "None yet; invent what the story needs."
             : string.Join("\n", p.Characters.Select(c => $"- {c.Describe(null)} (role: {c.Role})"));
@@ -526,7 +526,7 @@ public sealed class StudioService(
                 "keep outfits consistent within a scene and change them only when the story moves to a new time or place. " +
                 "image_prompt: what is visible in the panel (setting, action, expressions, camera), in English, no dialogue, no text. " +
                 $"narration: {Math.Max(8, p.WordsPerPanel - 3)} to {p.WordsPerPanel + 3} words of narration in this style: {Prompts.Narration(p.NarrationStyle)} " +
-                "in present tense, written to be read aloud. " + Prompts.NoFutureKnowledge + Prompts.ContentRules;
+                "in present tense, written to be read aloud. " + Prompts.NoFutureKnowledge + Prompts.Rules(p.Content);
             var cast = p.Characters.Count == 0
                 ? "No predefined characters."
                 : string.Join("\n", p.Characters.Select(c =>
@@ -663,7 +663,7 @@ public sealed class StudioService(
                         : " Characters: " + string.Join("; ", inPanel.Select(c =>
                             c.Describe(OutfitFor(c)) + (c.StageAt(panel.Part) is { } st ? $", now changed: {st.Changes}" : ""))) +
                           ". Each character must match their reference portrait (face, hair, body); clothing as described.";
-                    var prompt = $"{style.Prompt}. {panel.Shot} shot. {panel.ImagePrompt}.{who} {Prompts.ReferenceUse}{Prompts.ImageGuard}";
+                    var prompt = $"{style.Prompt}. {panel.Shot} shot. {panel.ImagePrompt}.{who} {Prompts.ReferenceUse}{Prompts.Guard(p.Content, inPanel.Any(c => c.Age < 18))}";
                     var quality = inPanel.Count >= 2 ? "high" : "low";
                     var img = await WithRetry(() => client.ImageAsync(models.ImageModel, prompt, "16:9", "1K", quality, refs));
                     var file = $"ep-panel-{i + 1:000}.png";

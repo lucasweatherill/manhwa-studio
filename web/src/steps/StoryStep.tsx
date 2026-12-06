@@ -3,6 +3,7 @@ import { projects, type StoryFields } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, Combo, Field, SaveBadge, inputClass, useAutosave } from '../ui'
 import GenrePicker from './GenrePicker'
+import ContentPicker from './ContentPicker'
 
 /** Narration styles with an example line each. The name is what the story prompt receives. */
 const narrationGuide: { name: string; about: string; example: string }[] = [
@@ -26,6 +27,7 @@ export default function StoryStep({ project, setProject, run }: StepProps) {
     genre: project.genre,
     premise: project.premise,
     narrationStyle: project.narrationStyle,
+    content: project.content ?? { youTubeSafe: true, romance: 'none', revealingOutfits: false, graphicViolence: false, strongLanguage: false },
     targetMinutes: project.targetMinutes,
     wordsPerPanel: project.wordsPerPanel,
   })
@@ -54,6 +56,7 @@ export default function StoryStep({ project, setProject, run }: StepProps) {
           <GenrePicker value={form.genre} onChange={(genre) => set({ genre })} />
           <span className="mt-1 block text-xs text-slate-500">The art style samples and character outfits are based on this.</span>
         </div>
+        <ContentPicker value={form.content} onChange={(content) => set({ content })} />
         <Field label="Premise" hint="A paragraph is enough: who, where, what goes wrong, what's at stake.">
           <textarea
             className={`${inputClass} h-40`}

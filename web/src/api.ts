@@ -107,6 +107,7 @@ export type Project = {
   genre: string
   premise: string
   narrationStyle: string
+  content: ContentSettings
   targetMinutes: number
   wordsPerPanel: number
   keyScene: string | null
@@ -119,8 +120,15 @@ export type Project = {
   fullPanelCount: number
   updatedAt: string
 }
+export type ContentSettings = {
+  youTubeSafe: boolean
+  romance: 'none' | 'suggestive' | 'explicit'
+  revealingOutfits: boolean
+  graphicViolence: boolean
+  strongLanguage: boolean
+}
 export type ProjectSummary = { id: string; title: string; genre: string; updatedAt: string; spentUsd: number; characters: number }
-export type StoryFields = Pick<Project, 'title' | 'genre' | 'premise' | 'narrationStyle' | 'targetMinutes' | 'wordsPerPanel'>
+export type StoryFields = Pick<Project, 'title' | 'genre' | 'content' | 'premise' | 'narrationStyle' | 'targetMinutes' | 'wordsPerPanel'>
 
 const P = (id: string) => `/api/projects/${encodeURIComponent(id)}`
 const post = <T,>(url: string, body: unknown = {}) => call<T>(url, { method: 'POST', body: JSON.stringify(body) })
