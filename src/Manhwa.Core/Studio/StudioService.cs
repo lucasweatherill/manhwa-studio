@@ -323,7 +323,7 @@ public sealed class StudioService(
         RequirePremise(p);
         var total = p.FullPanelCount;
         var words = p.TargetMinutes * 150;
-        var parts = Math.Clamp((int)Math.Round(total / 18.0), 3, 8);
+        var parts = Math.Clamp((int)Math.Round(total / 20.0), 3, 16);
         var system =
             "You are the head writer of a manhwa recap YouTube channel, planning one complete story before it is written. " +
             "Reply with one JSON object only, no markdown: {\"logline\": string, \"pacing\": string, \"parts\": [{\"title\": string, " +

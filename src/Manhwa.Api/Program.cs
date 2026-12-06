@@ -161,7 +161,7 @@ projects.MapPut("/{id}", (string id, StoryUpdate req, ProjectStore store, Cancel
         p.Genre = req.Genre?.Trim() ?? p.Genre;
         p.Premise = req.Premise?.Trim() ?? p.Premise;
         p.NarrationStyle = req.NarrationStyle?.Trim() ?? p.NarrationStyle;
-        p.TargetMinutes = Math.Clamp(req.TargetMinutes ?? p.TargetMinutes, 1, 60);
+        p.TargetMinutes = Math.Clamp(req.TargetMinutes ?? p.TargetMinutes, 1, 600);
         p.WordsPerPanel = Math.Clamp(req.WordsPerPanel ?? p.WordsPerPanel, 8, 60);
     }, ct)));
 

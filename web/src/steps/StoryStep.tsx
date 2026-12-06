@@ -75,11 +75,11 @@ export default function StoryStep({ project, setProject, run }: StepProps) {
           ) : null
         })()}
         <div className="grid grid-cols-2 gap-4">
-          <Field label="Episode length (spoken minutes)">
+          <Field label="Story length (spoken minutes, up to 600)">
             <input
               type="number"
               min={1}
-              max={60}
+              max={600}
               className={inputClass}
               value={form.targetMinutes}
               onChange={(e) => set({ targetMinutes: Number(e.target.value) || 1 })}
