@@ -202,6 +202,9 @@ public sealed class EpisodePanel
     /// <summary>The story part (1-based) the panel belongs to; 0 when written without a plan.</summary>
     public int Part { get; set; }
 
+    /// <summary>The arc beat this panel shows, e.g. "2. He fails the exam", when written from a plan.</summary>
+    public string? Beat { get; set; }
+
     /// <summary>Which outfit (by name) each character wears in this panel.</summary>
     public Dictionary<string, string> Outfits { get; set; } = [];
 }

@@ -229,6 +229,11 @@ export default function EpisodeStep(props: StepProps) {
                     </span>
                     {p.audioFile && <audio controls preload="none" className="h-7 w-32" src={`${projects.file(id, p.audioFile)}?v=${stamp}`} />}
                   </div>
+                  {p.beat && (
+                    <p className="text-xs font-medium text-indigo-700">
+                      Part {p.part} · Beat {p.beat}
+                    </p>
+                  )}
                   <p>{p.narration}</p>
                 </div>
               </article>

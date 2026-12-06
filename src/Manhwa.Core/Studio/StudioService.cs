@@ -515,7 +515,7 @@ public sealed class StudioService(
             var system =
                 "You are a manhwa story planner and narrator for a YouTube recap channel. Reply with one JSON object only, no markdown: " +
                 "{\"title\": string, \"panels\": [{\"shot\": \"wide\"|\"medium\"|\"close-up\", \"characters\": [string], " +
-                "\"outfits\": {character name: outfit name}, " +
+                "\"outfits\": {character name: outfit name}, \"beat\": number or null, " +
                 "\"image_prompt\": string, \"narration\": string}]}. " +
                 $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. " +
                 "characters: names of the defined characters visible in the panel (max 4, can be empty). " +
@@ -740,6 +740,13 @@ public sealed class StudioService(
             p.SpentUsd += cost;
         });
 
+    private static string PaceGuide(string pace) => pace switch
+    {
+        "fast" => "a lot happens per panel: action, reveals, quick cuts, punchy lines",
+        "slow" => "few events per panel: linger on emotion, atmosphere, reactions and build-up",
+        _ => "steady progress with room for reactions",
+    };
+
     private static List<EpisodePanel> ParsePanels(JsonNode json) =>
         (json["panels"] as JsonArray ?? []).Select(n => new EpisodePanel
         {
@@ -768,18 +775,30 @@ public sealed class StudioService(
                    $"\nEnding: {arc.Ending}" +
                    string.Concat(p.Characters.SelectMany(c => c.Stages.Select(st =>
                        $"\nFrom part {st.FromPart}, {c.Name} changes ({st.Label}): {st.Changes}")));
-        var jobs = new List<(int Part, int Count, bool Last)>();
+        static List<string> BeatsOf(ArcPart part) =>
+            part.Beats.Split('\n').Select(b => b.Trim().TrimStart('-', '*', ' ')).Where(b => b.Length > 0).ToList();
+
+        // Each job covers a slice of one part's beats, so every beat is written, in order, with room to breathe.
+        var jobs = new List<(int Part, int Count, bool Last, List<string> Beats, int FirstBeat)>();
         if (panelCount < arc.Parts.Sum(x => x.Panels))
         {
-            jobs.Add((0, panelCount, true)); // test run: the opening only
+            // Test run: the opening only, i.e. the first beats of part 1 that fit.
+            var beats = BeatsOf(arc.Parts[0]);
+            var fit = Math.Max(1, (int)Math.Ceiling(beats.Count * panelCount / (double)Math.Max(1, arc.Parts[0].Panels)));
+            jobs.Add((0, panelCount, false, beats.Take(Math.Min(beats.Count, Math.Max(1, fit))).ToList(), 0));
         }
         else
         {
             for (var i = 0; i < arc.Parts.Count; i++)
             {
-                for (var left = arc.Parts[i].Panels; left > 0; left -= chunk)
+                var beats = BeatsOf(arc.Parts[i]);
+                var chunks = (int)Math.Ceiling(arc.Parts[i].Panels / (double)chunk);
+                var done = 0;
+                for (int k = 0, left = arc.Parts[i].Panels; k < chunks; k++, left -= chunk)
                 {
-                    jobs.Add((i, Math.Min(chunk, left), left <= chunk));
+                    var take = k == chunks - 1 ? beats.Count - done : (int)Math.Round(beats.Count * (k + 1) / (double)chunks) - done;
+                    jobs.Add((i, Math.Min(chunk, left), k == chunks - 1, beats.Skip(done).Take(Math.Max(0, take)).ToList(), done));
+                    done += Math.Max(0, take);
                 }
             }
         }
@@ -788,13 +807,22 @@ public sealed class StudioService(
         decimal cost = 0;
         for (var j = 0; j < jobs.Count; j++)
         {
-            var (part, count, last) = jobs[j];
+            var (part, count, last, beats, firstBeat) = jobs[j];
             var x = arc.Parts[part];
             var sofar = panels.Count == 0
                 ? "Nothing yet: this is the opening, start with a strong hook."
                 : "Story so far (last panels): " + string.Join(" ", panels.TakeLast(8).Select(q => q.Narration));
-            var task = $"Write the next {count} panels, covering part {part + 1} \"{x.Title}\" at a {x.Pace} pace" +
-                       (last ? $", finishing the part on: {x.EndsOn}" : ", continuing the part without finishing it") + ".";
+            var beatList = beats.Count == 0
+                ? $"Cover this part's summary: {x.Summary}"
+                : "These panels MUST dramatise these beats, in this order, each one shown on the page, not skipped or summarised " +
+                  $"away (about {Math.Max(1, count / beats.Count)} panels per beat; give big beats more):\n" +
+                  string.Join("\n", beats.Select((b, n) => $"  Beat {firstBeat + n + 1}: {b}")) +
+                  (firstBeat > 0 ? $"\nBeats 1 to {firstBeat} of this part are already written; do not repeat them." : "") +
+                  (last ? "" : "\nDo not go past the last beat listed here; the rest of this part is written in the next batch.");
+            var task = $"NOW WRITE: the next {count} panels of part {part + 1} \"{x.Title}\" at a {x.Pace} pace ({PaceGuide(x.Pace)}).\n" +
+                       $"Part summary: {x.Summary}\n{beatList}\n" +
+                       (last ? $"End the last panel on this hook: {x.EndsOn}" : "Do not end the part yet; stop mid-part with forward momentum.") +
+                       "\nFor each panel, set \"beat\" to the number of the beat it shows.";
             var system = baseSystem.Replace("Write exactly", "Write exactly").Replace(
                 $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. ",
                 $"Write exactly {count} panels. Follow the story plan; do not skip ahead or repeat earlier panels. ");
@@ -803,6 +831,18 @@ public sealed class StudioService(
             var (json, c) = await ChatJsonAsync(system, user, default, maxTokens: 4000 + count * 250);
             var written = ParsePanels(json).Take(count).ToList();
             written.ForEach(q => q.Part = part + 1);
+            if (beats.Count > 0)
+            {
+                var all = BeatsOf(x);
+                var raw = (json["panels"] as JsonArray ?? []).Where(n => Str(n?["narration"]) is { Length: > 0 }).ToList();
+                for (var n = 0; n < written.Count && n < raw.Count; n++)
+                {
+                    if (int.TryParse(raw[n]?["beat"]?.ToString(), out var b) && b >= 1 && b <= all.Count)
+                    {
+                        written[n].Beat = $"{b}. {all[b - 1]}";
+                    }
+                }
+            }
             panels.AddRange(written);
             cost += c;
         }

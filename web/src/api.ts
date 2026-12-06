@@ -81,6 +81,8 @@ export type EpisodePanel = {
   narration: string
   imageFile: string | null
   audioFile: string | null
+  part: number
+  beat: string | null
 }
 export type Episode = {
   mode: 'test' | 'full'
