@@ -78,6 +78,8 @@ export type StoryArc = {
   savedAt?: string
 }
 export type Outfit = { name: string; description: string }
+/** How the narrator says a name or made-up word. Only the text sent to the voice changes. */
+export type Pronunciation = { word: string; sayAs: string }
 export type EpisodePanel = {
   shot: string
   characters: string[]
@@ -173,6 +175,7 @@ export type Project = {
   queue: PartQueue | null
   review: ArcReview | null
   burnCaptions: boolean
+  pronunciations: Pronunciation[]
   styles: StyleOption[]
   chosenStyle: number | null
   characters: Character[]
@@ -250,4 +253,25 @@ export const projects = {
   finalCaptions: (id: string) => `${P(id)}/final/captions.srt`,
   setBurnCaptions: (id: string, burn: boolean) => put<Project>(`${P(id)}/captions`, { burn }),
   file: (id: string, name: string) => `${P(id)}/files/${encodeURIComponent(name)}`,
+  savePronunciations: (id: string, list: Pronunciation[]) => put<Project>(`${P(id)}/pronunciations`, list),
+  suggestPronunciations: (id: string) => post<Project>(`${P(id)}/pronunciations/suggest`),
+  /** Speaks `text` in the chosen voice; returns an MP3 to play (not stored). */
+  pronunciationSample: async (id: string, text: string) => {
+    const res = await fetch(`${P(id)}/pronunciations/sample`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    })
+    if (!res.ok) {
+      let message = `${res.status} ${res.statusText}`
+      try {
+        const problem = await res.json()
+        message = problem.detail ?? problem.title ?? message
+      } catch {
+        // not JSON
+      }
+      throw new ApiError(res.status, message)
+    }
+    return res.blob()
+  },
 }

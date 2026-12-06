@@ -463,6 +463,40 @@ projects.MapPut("/{id}/final/kit", (string id, PublishKit req, ProjectStore stor
 projects.MapPost("/{id}/final/thumbnail", (string id, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.DrawThumbnailAsync(id, ct)));
 
+// ---------- Pronunciation ----------
+
+projects.MapPut("/{id}/pronunciations", (string id, List<Pronunciation> incoming, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p => p.Pronunciations = Pronouncer.Clean(incoming), ct)));
+
+projects.MapPost("/{id}/pronunciations/suggest", (string id, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.SuggestPronunciationsAsync(id, ct)));
+
+// Speaks a short respelling in the chosen voice and returns the MP3 (not stored).
+projects.MapPost("/{id}/pronunciations/sample", async (string id, PronunciationSample req, IServiceProvider sp, CancellationToken ct) =>
+{
+    if (sp.GetService<StudioService>() is not { } studio)
+    {
+        return NoKey();
+    }
+    try
+    {
+        var speech = await studio.PronunciationSampleAsync(id, req.Text ?? "", ct);
+        return Results.File(speech.Bytes, "audio/mpeg");
+    }
+    catch (KeyNotFoundException ex)
+    {
+        return Results.Problem(ex.Message, statusCode: StatusCodes.Status404NotFound);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.Problem(ex.Message, statusCode: StatusCodes.Status400BadRequest);
+    }
+    catch (OpenRouterException ex)
+    {
+        return Upstream(ex);
+    }
+});
+
 projects.MapGet("/{id}/files/{name}", (string id, string name, ProjectStore store) =>
 {
     try
@@ -584,3 +618,5 @@ internal sealed record ChooseStyle(int Index);
 internal sealed record Approve(bool Approved);
 
 internal sealed record StartEpisode(string? Mode, bool? AudioOnly, bool? NewStory, int? Part);
+
+internal sealed record PronunciationSample(string? Text);
