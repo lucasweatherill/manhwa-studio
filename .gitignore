@@ -8,3 +8,4 @@ out/
 data/
 node_modules/
 src/Manhwa.Api/wwwroot/
+*.tsbuildinfo
