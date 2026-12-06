@@ -216,11 +216,15 @@ projects.MapPut("/{id}/characters", (string id, List<Character> incoming, Projec
             {
                 c.PortraitFile = old.PortraitFile;
                 c.PortraitApproved = old.PortraitApproved;
+                c.PoseSheetFile = old.PoseSheetFile;
+                c.OutfitSheetFile = old.OutfitSheetFile;
             }
             else
             {
                 c.PortraitFile = null;
                 c.PortraitApproved = false;
+                c.PoseSheetFile = null;
+                c.OutfitSheetFile = null;
             }
             c.HeightCm = Math.Clamp(c.HeightCm, 120, 230);
             c.Age = Math.Clamp(c.Age, 5, 120);
@@ -233,6 +237,12 @@ projects.MapPost("/{id}/characters/suggest", (string id, IServiceProvider sp, Ca
 
 projects.MapPost("/{id}/characters/{cid}/portrait", (string id, string cid, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.DrawPortraitAsync(id, cid, ct)));
+
+projects.MapPost("/{id}/characters/{cid}/outfits/suggest", (string id, string cid, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.SuggestOutfitsAsync(id, cid, ct)));
+
+projects.MapPost("/{id}/characters/{cid}/sheet/{page}", (string id, string cid, string page, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.DrawSheetAsync(id, cid, page, ct)));
 
 projects.MapPut("/{id}/characters/{cid}/approve", (string id, string cid, Approve req, ProjectStore store, CancellationToken ct) => Handle(async () =>
     await store.UpdateAsync(id, p =>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { projects, type Character } from '../api'
+import { projects, type Character, type Project } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, Combo, Field, inputClass, SaveBadge, useAutosave } from '../ui'
 
@@ -33,6 +33,9 @@ const newCharacter = (n: number): Character => ({
   outfit: '',
   portraitFile: null,
   portraitApproved: false,
+  outfits: [],
+  poseSheetFile: null,
+  outfitSheetFile: null,
 })
 
 export default function CharactersStep({ project, setProject, run }: StepProps) {
@@ -79,6 +82,17 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
     const ok = await run(async () => {
       if (dirty) await projects.saveCharacters(id, cast)
       return projects.drawPortrait(id, c.id)
+    })
+    setBusy(null)
+    if (ok) setDirty(false)
+  }
+
+  /** Saves unsaved edits first, then runs a server action for one character. */
+  async function charAction(key: string, action: () => Promise<Project>) {
+    setBusy(key)
+    const ok = await run(async () => {
+      if (dirty) await projects.saveCharacters(id, cast)
+      return action()
     })
     setBusy(null)
     if (ok) setDirty(false)
@@ -229,6 +243,93 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
                 </Button>
               </div>
             </div>
+
+            {c.portraitApproved && (
+              <div className="border-t border-slate-100 pt-4 md:col-span-2">
+                <h4 className="mb-1 font-semibold">Character sheet</h4>
+                <p className="mb-3 text-xs text-slate-500">
+                  Built from the accepted portrait. The outfit sheet is sent with this character to every panel, and the
+                  story picks which outfit they wear in each scene.
+                </p>
+                <div className="mb-3 space-y-2">
+                  <div className="grid gap-2 text-sm sm:grid-cols-[160px_1fr_auto]">
+                    <span className="self-center font-medium text-slate-700">1. Everyday</span>
+                    <span className="self-center text-slate-600">{c.outfit || 'Designed when the portrait was drawn'}</span>
+                    <span />
+                  </div>
+                  {c.outfits.map((o, k) => (
+                    <div key={k} className="grid gap-2 sm:grid-cols-[160px_1fr_auto]">
+                      <input
+                        className={inputClass}
+                        value={o.name}
+                        placeholder="Name, e.g. Battle gear"
+                        onChange={(e) => edit(i, { outfits: c.outfits.map((x, n) => (n === k ? { ...x, name: e.target.value } : x)) })}
+                      />
+                      <input
+                        className={inputClass}
+                        value={o.description}
+                        placeholder="What it looks like: garments, colours, materials"
+                        onChange={(e) =>
+                          edit(i, { outfits: c.outfits.map((x, n) => (n === k ? { ...x, description: e.target.value } : x)) })
+                        }
+                      />
+                      <Button variant="ghost" onClick={() => edit(i, { outfits: c.outfits.filter((_, n) => n !== k) })}>
+                        Remove
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+                <div className="mb-4 flex flex-wrap gap-2">
+                  <Button
+                    busy={busy === `outfits-${c.id}`}
+                    disabled={busy !== null}
+                    onClick={() => {
+                      if (c.outfits.length && !confirm('Replace these outfits with new suggestions?')) return
+                      charAction(`outfits-${c.id}`, () => projects.suggestOutfits(id, c.id))
+                    }}
+                  >
+                    Suggest outfits from the story
+                  </Button>
+                  <Button
+                    disabled={busy !== null || c.outfits.length >= 3}
+                    onClick={() => edit(i, { outfits: [...c.outfits, { name: '', description: '' }] })}
+                  >
+                    Add outfit
+                  </Button>
+                </div>
+                <div className="grid gap-4 lg:grid-cols-2">
+                  {(
+                    [
+                      { page: 'poses', label: 'Poses and expressions', file: c.poseSheetFile, ok: true },
+                      { page: 'outfits', label: 'Outfits', file: c.outfitSheetFile, ok: c.outfits.some((o) => o.description.trim()) },
+                    ] as const
+                  ).map((sheet) => (
+                    <div key={sheet.page}>
+                      <div className="flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-slate-100">
+                        {sheet.file ? (
+                          <a href={projects.file(id, sheet.file)} target="_blank" rel="noreferrer" className="h-full w-full">
+                            <img src={projects.file(id, sheet.file)} alt={sheet.label} className="h-full w-full object-contain" />
+                          </a>
+                        ) : (
+                          <span className="px-4 text-center text-xs text-slate-400">
+                            {sheet.ok ? `No ${sheet.label.toLowerCase()} sheet yet` : 'Add or suggest outfits first'}
+                          </span>
+                        )}
+                      </div>
+                      <Button
+                        className="mt-2"
+                        variant={sheet.file ? 'secondary' : 'primary'}
+                        busy={busy === `sheet-${sheet.page}-${c.id}`}
+                        disabled={busy !== null || !sheet.ok}
+                        onClick={() => charAction(`sheet-${sheet.page}-${c.id}`, () => projects.drawSheet(id, c.id, sheet.page))}
+                      >
+                        {sheet.file ? `Redraw ${sheet.label.toLowerCase()}` : `Draw ${sheet.label.toLowerCase()} sheet`} (2K, ~$0.04)
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </article>
         ))}
       </div>

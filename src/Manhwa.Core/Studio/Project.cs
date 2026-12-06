@@ -56,6 +56,28 @@ public sealed class Character
     public string? PortraitFile { get; set; }
     public bool PortraitApproved { get; set; }
 
+    /// <summary>Extra outfits for the story's scenes (the everyday outfit is <see cref="Outfit"/>).</summary>
+    public List<OutfitOption> Outfits { get; set; } = [];
+
+    /// <summary>Character sheet page 1: turnaround, expressions and poses in the everyday outfit.</summary>
+    public string? PoseSheetFile { get; set; }
+
+    /// <summary>Character sheet page 2: the same character full body in each outfit, left to right.</summary>
+    public string? OutfitSheetFile { get; set; }
+
+    /// <summary>All outfits, everyday first.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<OutfitOption> AllOutfits =>
+        [new OutfitOption { Name = "Everyday", Description = Outfit }, .. Outfits.Where(o => !string.IsNullOrWhiteSpace(o.Description))];
+
+    /// <summary>The outfit whose name best matches, or null.</summary>
+    public OutfitOption? FindOutfit(string? name) =>
+        string.IsNullOrWhiteSpace(name)
+            ? null
+            : AllOutfits.FirstOrDefault(o => o.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase)) ??
+              AllOutfits.FirstOrDefault(o => o.Name.Contains(name.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                                             name.Contains(o.Name, StringComparison.OrdinalIgnoreCase));
+
     [JsonIgnore]
     public string HeightWord => HeightCm switch
     {
@@ -66,11 +88,20 @@ public sealed class Character
     };
 
     /// <summary>The fixed visual description repeated in every image prompt for this character.</summary>
-    public string Describe() =>
+    public string Describe() => Describe(Outfit);
+
+    /// <summary>The visual description with a given outfit.</summary>
+    public string Describe(string? outfit) =>
         $"{Name}: {Age}-year-old {Race} {Sex.ToLowerInvariant()}, {HeightWord} ({HeightCm} cm), {BodyStyle.ToLowerInvariant()} build, " +
         $"{HairColour.ToLowerInvariant()} hair, {EyeColour.ToLowerInvariant()} eyes" +
         (string.IsNullOrWhiteSpace(Traits) ? "" : $", {Traits.Trim()}") +
-        (string.IsNullOrWhiteSpace(Outfit) ? "" : $", wearing {Outfit.Trim()}");
+        (string.IsNullOrWhiteSpace(outfit) ? "" : $", wearing {outfit.Trim()}");
+}
+
+public sealed class OutfitOption
+{
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
 }
 
 public sealed class Episode
@@ -107,4 +138,7 @@ public sealed class EpisodePanel
     public string Narration { get; set; } = "";
     public string? ImageFile { get; set; }
     public string? AudioFile { get; set; }
+
+    /// <summary>Which outfit (by name) each character wears in this panel.</summary>
+    public Dictionary<string, string> Outfits { get; set; } = [];
 }

@@ -57,7 +57,11 @@ export type Character = {
   outfit: string
   portraitFile: string | null
   portraitApproved: boolean
+  outfits: Outfit[]
+  poseSheetFile: string | null
+  outfitSheetFile: string | null
 }
+export type Outfit = { name: string; description: string }
 export type EpisodePanel = {
   shot: string
   characters: string[]
@@ -121,6 +125,9 @@ export const projects = {
   saveCharacters: (id: string, characters: Character[]) => put<Project>(`${P(id)}/characters`, characters),
   suggestCast: (id: string) => post<Project>(`${P(id)}/characters/suggest`),
   drawPortrait: (id: string, cid: string) => post<Project>(`${P(id)}/characters/${cid}/portrait`),
+  suggestOutfits: (id: string, cid: string) => post<Project>(`${P(id)}/characters/${cid}/outfits/suggest`),
+  drawSheet: (id: string, cid: string, page: 'poses' | 'outfits') =>
+    post<Project>(`${P(id)}/characters/${cid}/sheet/${page}`),
   approvePortrait: (id: string, cid: string, approved: boolean) =>
     put<Project>(`${P(id)}/characters/${cid}/approve`, { approved }),
   startEpisode: (id: string, mode: 'test' | 'full', audioOnly = false) =>

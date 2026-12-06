@@ -168,8 +168,114 @@ public sealed class StudioService(
                 target.Outfit = c.Outfit;
                 target.PortraitFile = file;
                 target.PortraitApproved = false;
+                // Sheets were drawn from the old portrait.
+                target.PoseSheetFile = null;
+                target.OutfitSheetFile = null;
             }
             x.SpentUsd += cost;
+        }, ct);
+    }
+
+    // ---------- Character sheets ----------
+
+    public const int MaxOutfits = 4;
+
+    /// <summary>Designs extra outfits for the scenes this story needs (battle, formal, casual...). Text only, cheap.</summary>
+    public async Task<Project> SuggestOutfitsAsync(string id, string characterId, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var c = p.Characters.FirstOrDefault(x => x.Id == characterId) ?? throw new KeyNotFoundException("No such character.");
+        var (json, cost) = await ChatJsonAsync(
+            "You are a manhwa costume designer. Reply with one JSON object only, no markdown: " +
+            "{\"outfits\": [{\"name\": string, \"description\": string}]}. " +
+            $"Design {MaxOutfits - 1} more outfits this character will need in the story, besides their everyday outfit, " +
+            "for example combat or work gear, formal or ceremonial wear, casual home or sleepwear, a disguise or uniform, " +
+            "or a power-up form. Pick what suits the genre, era and the character's role. " +
+            "name: 1 to 3 words. description: one visual phrase with garments, colours, materials and accessories, " +
+            "distinct in silhouette and colour from the other outfits. " + Prompts.ContentRules,
+            $"Genre and themes: {p.Genre}\nPremise: {p.Premise}\nCharacter: {c.Describe()}, role: {c.Role}", ct);
+        var outfits = (json["outfits"] as JsonArray ?? [])
+            .Select(o => new OutfitOption { Name = Str(o?["name"]) ?? "", Description = Str(o?["description"]) ?? "" })
+            .Where(o => o.Name.Length > 0 && o.Description.Length > 0)
+            .Take(MaxOutfits - 1)
+            .ToList();
+        return await store.UpdateAsync(id, x =>
+        {
+            if (x.Characters.FirstOrDefault(y => y.Id == characterId) is { } target)
+            {
+                target.Outfits = outfits;
+                target.OutfitSheetFile = null;
+            }
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
+    /// <summary>
+    /// Draws one page of the character sheet at 2K from the accepted portrait and the style sample:
+    /// "poses" = turnaround, expressions and action poses; "outfits" = full body in every outfit, left to right.
+    /// </summary>
+    public async Task<Project> DrawSheetAsync(string id, string characterId, string page, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var style = p.Style ?? throw new InvalidOperationException("Choose an art style first.");
+        var c = p.Characters.FirstOrDefault(x => x.Id == characterId) ?? throw new KeyNotFoundException("No such character.");
+        if (c.PortraitFile is null || !c.PortraitApproved)
+        {
+            throw new InvalidOperationException("Accept a portrait first; the sheet is drawn from it.");
+        }
+        var refs = new List<string> { await DataUrl(id, c.PortraitFile, ct) };
+        if (style.SampleFile is { } sample)
+        {
+            refs.Add(await DataUrl(id, sample, ct));
+        }
+
+        string prompt;
+        if (page == "poses")
+        {
+            prompt =
+                $"{style.Prompt}. Character model sheet of {c.Describe()}. The same person as the first reference image, " +
+                "in the art style of the second. Plain light grey background, evenly spaced, no overlap. " +
+                "Top row: full-body turnaround, front view, three-quarter view, side view and back view, standing relaxed. " +
+                "Bottom left: six head-and-shoulders expressions: neutral, smiling, angry, shocked, sad, determined. " +
+                "Bottom right: three full-body action poses that suit their role: walking, running, and a dynamic signature pose. " +
+                $"Identical face, hair, body proportions and outfit in every drawing. {Prompts.ImageGuard}";
+        }
+        else if (page == "outfits")
+        {
+            var outfits = c.AllOutfits;
+            if (outfits.Count < 2)
+            {
+                throw new InvalidOperationException("Add or suggest some outfits first.");
+            }
+            var list = string.Join("; ", outfits.Select((o, i) => $"{i + 1}) {o.Description}"));
+            prompt =
+                $"{style.Prompt}. Outfit sheet: {outfits.Count} full-body front views of the same character standing side by side, " +
+                $"left to right, each wearing a different outfit: {list}. Character: {c.Describe(null)}. " +
+                "The same person as the first reference image, in the art style of the second. Identical face, hair and body " +
+                $"proportions in every figure, neutral standing pose, plain light grey background, evenly spaced. {Prompts.ImageGuard}";
+        }
+        else
+        {
+            throw new ArgumentException("Page must be poses or outfits.");
+        }
+
+        var img = await client.ImageAsync(models.ImageModel, prompt, "16:9", "2K", "low", refs, ct);
+        var file = $"sheet-{page}-{c.Id}-{Stamp()}.png";
+        await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
+        return await store.UpdateAsync(id, x =>
+        {
+            if (x.Characters.FirstOrDefault(y => y.Id == characterId) is { } target)
+            {
+                if (page == "poses")
+                {
+                    target.PoseSheetFile = file;
+                }
+                else
+                {
+                    target.OutfitSheetFile = file;
+                }
+            }
+            x.SpentUsd += img.CostUsd;
         }, ct);
     }
 
@@ -230,15 +336,20 @@ public sealed class StudioService(
             var system =
                 "You are a manhwa story planner and narrator for a YouTube recap channel. Reply with one JSON object only, no markdown: " +
                 "{\"title\": string, \"panels\": [{\"shot\": \"wide\"|\"medium\"|\"close-up\", \"characters\": [string], " +
+                "\"outfits\": {character name: outfit name}, " +
                 "\"image_prompt\": string, \"narration\": string}]}. " +
                 $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. " +
                 "characters: names of the defined characters visible in the panel (max 4, can be empty). " +
+                "outfits: for each character in the panel, the name of one of their listed outfits that fits the scene; " +
+                "keep outfits consistent within a scene and change them only when the story moves to a new time or place. " +
                 "image_prompt: what is visible in the panel (setting, action, expressions, camera), in English, no dialogue, no text. " +
                 $"narration: {Math.Max(8, p.WordsPerPanel - 3)} to {p.WordsPerPanel + 3} words of narration in this style: {Prompts.Narration(p.NarrationStyle)} " +
                 "in present tense, written to be read aloud. " + Prompts.ContentRules;
             var cast = p.Characters.Count == 0
                 ? "No predefined characters."
-                : string.Join("\n", p.Characters.Select(c => $"- {c.Describe()} (role: {c.Role})"));
+                : string.Join("\n", p.Characters.Select(c =>
+                    $"- {c.Describe(null)} (role: {c.Role}). Outfits: " +
+                    string.Join("; ", c.AllOutfits.Select(o => $"\"{o.Name}\" = {o.Description}"))));
             var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nPremise: {p.Premise}\nMain characters:\n{cast}";
             var (json, storyCost) = await ChatJsonAsync(system, user, default);
 
@@ -248,6 +359,10 @@ public sealed class StudioService(
                 Characters = (n?["characters"] as JsonArray ?? []).Select(Str).OfType<string>().ToList(),
                 ImagePrompt = Str(n?["image_prompt"]) ?? "",
                 Narration = Str(n?["narration"]) ?? "",
+                Outfits = (n?["outfits"] as JsonObject ?? [])
+                    .Select(kv => (kv.Key, Value: Str(kv.Value)))
+                    .Where(kv => kv.Value is not null)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value!, StringComparer.OrdinalIgnoreCase),
             }).Where(x => x.Narration.Length > 0).ToList();
             if (panels.Count == 0)
             {
@@ -302,6 +417,11 @@ public sealed class StudioService(
             {
                 portraitRefs[c.Name] = await DataUrl(id, c.PortraitFile!, default);
             }
+            var outfitSheetRefs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in p.Characters.Where(c => c.OutfitSheetFile is not null))
+            {
+                outfitSheetRefs[c.Name] = await DataUrl(id, c.OutfitSheetFile!, default);
+            }
             var drawn = 0;
             using var gate = new SemaphoreSlim(3);
             await Task.WhenAll(panels.Select(async (panel, i) =>
@@ -319,11 +439,24 @@ public sealed class StudioService(
                     {
                         refs.Add(styleRef);
                     }
+                    // Portrait for every character first; outfit sheets after, while there's room (max 10 references).
                     refs.AddRange(inPanel.Where(c => portraitRefs.ContainsKey(c.Name)).Select(c => portraitRefs[c.Name]));
+                    foreach (var c in inPanel.Where(c => outfitSheetRefs.ContainsKey(c.Name)))
+                    {
+                        if (refs.Count < 10)
+                        {
+                            refs.Add(outfitSheetRefs[c.Name]);
+                        }
+                    }
+                    string OutfitFor(Character c) =>
+                        (panel.Outfits.FirstOrDefault(kv => kv.Key.Contains(c.Name, StringComparison.OrdinalIgnoreCase) ||
+                                                            c.Name.Contains(kv.Key, StringComparison.OrdinalIgnoreCase)).Value is { } name
+                            ? c.FindOutfit(name)?.Description
+                            : null) ?? c.Outfit;
                     var who = inPanel.Count == 0
                         ? ""
-                        : " Characters: " + string.Join("; ", inPanel.Select(c => c.Describe())) +
-                          ". Each character must match their reference portrait.";
+                        : " Characters: " + string.Join("; ", inPanel.Select(c => c.Describe(OutfitFor(c)))) +
+                          ". Each character must match their reference portrait (face, hair, body); clothing as described.";
                     var prompt = $"{style.Prompt}. {panel.Shot} shot. {panel.ImagePrompt}.{who} {Prompts.ImageGuard}";
                     var quality = inPanel.Count >= 2 ? "high" : "low";
                     var img = await WithRetry(() => client.ImageAsync(models.ImageModel, prompt, "16:9", "1K", quality, refs));
