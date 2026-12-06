@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react'
 import { api, projects, type Status } from '../api'
 import type { StepProps } from '../ProjectPage'
-import { Button, usd } from '../ui'
+import { Button } from '../ui'
 import EpisodeView from './EpisodeView'
+import { approx, episodeCost } from '../costs'
 
 const TEST_PANELS = 5
-// Rough per-panel cost: FLUX 1K image (fast $0.0075, quality $0.015) plus a share of the GLM story call.
-const PER_PANEL = 0.012
-const STORY_BASE = 0.01
 
 
 export default function EpisodeStep(props: StepProps) {
@@ -56,8 +54,7 @@ export default function EpisodeStep(props: StepProps) {
     },
   ]
   const ready = checks.every((c) => c.ok || c.optional)
-  const perPanel = audioOnly ? 0.0003 : PER_PANEL
-  const cost = (n: number) => usd(STORY_BASE + n * perPanel)
+  const cost = (n: number) => approx(episodeCost(n, audioOnly))
   const full = project.fullPanelCount
   const freeVoice = status?.settings.voiceModel.endsWith(':free') ?? false
 
@@ -176,7 +173,7 @@ export default function EpisodeStep(props: StepProps) {
           ))}
         </div>
       )}
-      {shown && <EpisodeView id={id} ep={shown.ep} heading={shown.ep.title ? `${shown.label}: ${shown.ep.title}` : shown.label} />}
+      {shown && <EpisodeView id={id} ep={shown.ep} arc={project.arc} heading={shown.ep.title ? `${shown.label}: ${shown.ep.title}` : shown.label} />}
     </div>
   )
 }

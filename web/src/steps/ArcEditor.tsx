@@ -3,6 +3,7 @@ import { projects, type ArcPart, type Episode, type Project, type StoryArc } fro
 import type { StepProps } from '../ProjectPage'
 import { Button, Field, SaveBadge, inputClass, useAutosave, usd } from '../ui'
 import { statusLabel } from './EpisodeView'
+import { PLAN_COST, approx, episodeCost } from '../costs'
 
 const paceColour: Record<string, string> = { fast: 'bg-rose-500', medium: 'bg-amber-400', slow: 'bg-sky-400' }
 const paceBorder: Record<string, string> = { fast: 'border-l-rose-500', medium: 'border-l-amber-400', slow: 'border-l-sky-400' }
@@ -69,6 +70,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
   const secondsPerPanel = (project.wordsPerPanel / 150) * 60
   const mins = (panels: number) => (panels * secondsPerPanel) / 60
   const detailed = arc?.parts.filter(hasDetail).length ?? 0
+  const toDetail = arc?.parts.filter((x) => !x.locked && !x.beats.trim()).length ?? 0
   const changes = project.characters.flatMap((c) => c.stages.map((s) => ({ c, s })))
 
   return (
@@ -126,7 +128,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
               act('plan', () => projects.planArc(id))
             }}
           >
-            {arc ? 'New draft from scratch' : 'Draft an outline with Opus (~$0.05)'}
+            {arc ? `New draft from scratch (~${approx(PLAN_COST.draft)})` : `Draft an outline with Opus (~${approx(PLAN_COST.draft)})`}
           </Button>
         </div>
       </div>
@@ -352,7 +354,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                         act(`detail-${i}`, () => projects.detailArc(id, [i])).then(() => setOpen((o) => ({ ...o, [i]: true })))
                       }}
                     >
-                      {hasDetail(p) ? 'Redo detail' : 'Add detail'}
+                      {hasDetail(p) ? 'Redo detail' : 'Add detail'} (~{approx(PLAN_COST.detail(1))})
                     </Button>
                     <Button
                       variant="ghost"
@@ -405,7 +407,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                             })
                           }
                         >
-                          Revise part {i + 1} (~$0.02)
+                          Revise part {i + 1} (~{approx(PLAN_COST.revisePart)})
                         </Button>
                         <span className="text-xs text-slate-500">
                           Only this part changes{hasDetail(p) ? ', including its summary, beats and hook' : ''}. The other parts and
@@ -418,6 +420,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                   <MakePart
                     projectId={id}
                     n={i + 1}
+                    panels={Number(p.panels)}
                     ep={project.partEpisodes[String(i + 1)]}
                     voiceOnly={voiceOnly[i] ?? false}
                     setVoiceOnly={(v) => setVoiceOnly({ ...voiceOnly, [i]: v })}
@@ -467,7 +470,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                 disabled={busy !== null || !note.trim()}
                 onClick={() => act('revise', () => projects.reviseArc(id, note)).then(() => setNote(''))}
               >
-                Revise outline
+                Revise outline (~{approx(PLAN_COST.revise)})
               </Button>
             </div>
             <div className="rounded-lg border border-dashed border-slate-300 p-3">
@@ -479,10 +482,10 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
                 variant="primary"
                 className="mt-2"
                 busy={busy === 'detail-all'}
-                disabled={busy !== null || detailed === arc.parts.length}
+                disabled={busy !== null || toDetail === 0}
                 onClick={() => act('detail-all', () => projects.detailArc(id))}
               >
-                {detailed === arc.parts.length ? 'All parts detailed' : `Add detail to ${arc.parts.length - detailed} parts`}
+                {toDetail === 0 ? 'All unlocked parts detailed' : `Add detail to ${toDetail} part${toDetail === 1 ? '' : 's'} (~${approx(PLAN_COST.detail(toDetail))})`}
               </Button>
             </div>
           </div>
@@ -519,6 +522,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
 function MakePart(props: {
   projectId: string
   n: number
+  panels: number
   ep: Episode | undefined
   voiceOnly: boolean
   setVoiceOnly: (v: boolean) => void
@@ -526,7 +530,7 @@ function MakePart(props: {
   canMake: boolean
   make: (newStory: boolean) => Promise<unknown>
 }) {
-  const { projectId, n, ep, voiceOnly, setVoiceOnly, busy, canMake, make } = props
+  const { projectId, n, panels, ep, voiceOnly, setVoiceOnly, busy, canMake, make } = props
   const running = ep?.isRunning ?? false
   const done = ep?.status === 'done'
   return (
@@ -546,6 +550,7 @@ function MakePart(props: {
         onClick={() => make(false)}
       >
         {ep ? (voiceOnly !== ep.audioOnly ? (voiceOnly ? 'Make the MP3' : 'Make the video') : 'Make again') : 'Make part ' + n}
+        {!ep && ` (~${approx(episodeCost(panels, voiceOnly))})`}
       </Button>
       {ep && !running && (
         <Button
