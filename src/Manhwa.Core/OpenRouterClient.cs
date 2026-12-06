@@ -82,6 +82,17 @@ public sealed class OpenRouterClient : IDisposable
             sw.Elapsed);
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> NoSeedModels = new();
+
+    private static readonly string[] Nudges =
+    [
+        "Camera slightly to the left.", "Camera slightly to the right.", "Slightly lower camera angle.",
+        "Slightly higher camera angle.", "Framed a touch closer.", "Framed a touch wider.",
+        "Subject turned slightly left.", "Subject turned slightly right.",
+    ];
+
+    private static string Shorten(string text) => text.Length <= 200 ? text : text[..200] + "...";
+
     public async Task<ImageResult> ImageAsync(
         string model,
         string prompt,
@@ -100,9 +111,17 @@ public sealed class OpenRouterClient : IDisposable
             ["quality"] = quality,
             ["output_format"] = "png",
             ["response_format"] = "b64_json",
-            // A fresh seed every call, so a redraw gives a new picture instead of the same one again.
-            ["seed"] = Random.Shared.Next(1, int.MaxValue),
         };
+        // A fresh seed every call, so a redraw gives a new picture. Models that refuse a seed get a small random
+        // camera nudge in the prompt instead, which is enough to make the picture differ.
+        if (NoSeedModels.ContainsKey(model))
+        {
+            body["prompt"] = prompt + " " + Nudges[Random.Shared.Next(Nudges.Length)];
+        }
+        else
+        {
+            body["seed"] = Random.Shared.Next(1, 999_999);
+        }
         if (referenceDataUrls is { Count: > 0 })
         {
             var refs = new JsonArray();
@@ -127,10 +146,13 @@ public sealed class OpenRouterClient : IDisposable
             body.Remove("output_format");
             (status, text) = await PostAsync("images", body, ct);
         }
-        if (status == 400 && text.Contains("seed", StringComparison.OrdinalIgnoreCase))
+        if (status == 400 && body.ContainsKey("seed") && text.Contains("seed", StringComparison.OrdinalIgnoreCase))
         {
-            Console.WriteLine("  (API rejected seed; retrying without it)");
+            // Remember, so later images skip the wasted round trip.
+            NoSeedModels[model] = true;
+            Console.WriteLine($"  ({model} does not take a seed; using a prompt variation instead. API said: {Shorten(text)})");
             body.Remove("seed");
+            body["prompt"] = prompt + " " + Nudges[Random.Shared.Next(Nudges.Length)];
             (status, text) = await PostAsync("images", body, ct);
         }
         if (status is < 200 or > 299)
