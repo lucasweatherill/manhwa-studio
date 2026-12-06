@@ -4,6 +4,7 @@ import VoicesPage from './VoicesPage'
 import ProjectsPage from './ProjectsPage'
 import ProjectPage from './ProjectPage'
 import SpendingPage from './SpendingPage'
+import { ActivityStrip, AlertsMenu, useActivity } from './activity'
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash.replace(/^#\/?/, ''))
@@ -19,6 +20,7 @@ export default function App() {
   const [status, setStatus] = useState<Status | null>(null)
   const [error, setError] = useState<string | null>(null)
   const route = useHash().split('?')[0].split('/')
+  const activity = useActivity()
 
   useEffect(() => {
     api.status().then(setStatus).catch((e: Error) => setError(e.message))
@@ -36,12 +38,15 @@ export default function App() {
         <a href="#/" className="text-2xl font-bold tracking-tight">
           Manhwa Studio
         </a>
-        <nav className="flex gap-6">
+        <nav className="flex items-baseline gap-6">
           {nav('#/', 'Stories', route[0] === '' || route[0] === 'p')}
           {nav('#/voices', 'Voices', route[0] === 'voices')}
           {nav('#/spending', 'Spending', route[0] === 'spending')}
+          <AlertsMenu alerts={activity.alerts} setAlerts={activity.setAlerts} />
         </nav>
       </header>
+
+      <ActivityStrip running={activity.running} finished={activity.finished} dismiss={activity.dismiss} />
 
       {error && <p className="rounded-lg bg-red-50 p-4 text-red-800">Could not reach the API: {error}</p>}
 

@@ -146,6 +146,75 @@ api.MapPost("/voices/custom", async (CustomVoiceRequest req, AppSettingsStore st
 api.MapPut("/settings/voice", async (VoiceChoice choice, AppSettingsStore store, CancellationToken ct) =>
     Results.Ok(await store.UpdateAsync(s => s with { Voice = string.IsNullOrEmpty(choice.VoiceId) ? null : choice.VoiceId }, ct)));
 
+// ---------- Activity ----------
+
+// Every job across all stories (running, or finished in the last day), for the header strip and "done" alerts.
+api.MapGet("/activity", async (ProjectStore store, IServiceProvider sp, CancellationToken ct) =>
+{
+    var since = DateTimeOffset.UtcNow.AddDays(-1);
+    var jobs = new List<object>();
+    var studio = sp.GetService<StudioService>();
+    const string interrupted = "Interrupted because the app was restarted. Start it again.";
+    foreach (var p in await store.ListAsync(ct))
+    {
+        // A job marked as running whose task is gone was interrupted by a restart.
+        var live = studio?.IsRunning(p.Id) ?? false;
+        void Ep(Episode? e, int slot)
+        {
+            if (e is null || (!e.IsRunning && (e.FinishedAt ?? e.StartedAt) < since))
+            {
+                return;
+            }
+            var running = e.IsRunning && live;
+            var what = slot > 0 ? $"Part {slot}" : e.Mode == "test" ? "Test episode" : "Full episode";
+            jobs.Add(new
+            {
+                ProjectId = p.Id, p.Title, Key = $"ep-{slot}", Label = $"{what}{(e.AudioOnly ? " (voice only)" : "")}",
+                Tab = slot > 0 ? $"episode?part={slot}" : "episode", Running = running,
+                State = running ? e.Status : e.Status == "done" ? "done" : "failed",
+                e.Progress, Error = e.IsRunning && !running ? interrupted : e.Error, e.StartedAt, e.FinishedAt, Panels = e.PanelCount, e.AudioOnly,
+            });
+            if (e.CheckStatus is "checking" or "redrawing" or "done" or "failed")
+            {
+                var marked = e.CheckStatus is "checking" or "redrawing";
+                var checking = marked && live;
+                jobs.Add(new
+                {
+                    ProjectId = p.Id, p.Title, Key = $"check-{slot}", Label = $"Character check, {what.ToLowerInvariant()}",
+                    Tab = slot > 0 ? $"episode?part={slot}" : "episode", Running = checking,
+                    State = checking ? e.CheckStatus : marked ? "failed" : e.CheckStatus, Progress = e.CheckProgress,
+                    Error = marked && !checking ? interrupted : e.CheckStatus == "failed" ? e.CheckProgress : null,
+                    StartedAt = (DateTimeOffset?)null, FinishedAt = (DateTimeOffset?)null, Panels = e.PanelCount, e.AudioOnly,
+                });
+            }
+        }
+        Ep(p.Episode, 0);
+        foreach (var (slot, e) in p.PartEpisodes)
+        {
+            Ep(e, slot);
+        }
+        if (p.Final is { Status: "building" or "done" or "failed" } f && (f.IsRunning || (f.FinishedAt ?? f.StartedAt) >= since))
+        {
+            jobs.Add(new
+            {
+                ProjectId = p.Id, p.Title, Key = "final", Label = "Final video", Tab = "final", Running = f.IsRunning && live,
+                State = f.IsRunning && !live ? "failed" : f.Status, f.Progress, Error = f.IsRunning && !live ? interrupted : f.Error, f.StartedAt, f.FinishedAt, Panels = 0, f.AudioOnly,
+            });
+        }
+        if (p.Queue is { } q && (q.Status is "running" or "waiting" || (q.FinishedAt ?? q.StartedAt) >= since))
+        {
+            jobs.Add(new
+            {
+                ProjectId = p.Id, p.Title, Key = "queue", Label = "Make all parts", Tab = "plan",
+                Running = q.Status is "running" or "waiting", State = q.Status, Progress = q.Message,
+                Error = q.Status == "failed" ? q.Message : null, StartedAt = (DateTimeOffset?)q.StartedAt, q.FinishedAt,
+                Panels = 0, q.AudioOnly,
+            });
+        }
+    }
+    return jobs;
+});
+
 // ---------- Spending ----------
 
 api.MapGet("/spending", async (SpendLedger ledger, AppSettingsStore settingsStore, ProjectStore store, CancellationToken ct) =>

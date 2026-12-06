@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { projects, type Episode, type EpisodePanel, type Project, type StoryArc } from '../api'
 import { approx, confirmSpend, PER_PANEL } from '../costs'
+import { eta, etaText } from '../eta'
+import WebtoonReader from './WebtoonReader'
 import { Button, inputClass, usd } from '../ui'
 
 export const statusLabel: Record<string, string> = {
@@ -28,6 +30,10 @@ export default function EpisodeView({
   run?: (action: () => Promise<Project>) => Promise<boolean>
 }) {
   const stamp = encodeURIComponent(ep.startedAt)
+  const left = ep.isRunning
+    ? etaText(eta(`${id}:ep-${ep.mode === 'part' ? ep.part : 0}`, ep.status, ep.progress, ep.panelCount, ep.audioOnly))
+    : ''
+  const [reading, setReading] = useState(false)
   return (
     <section className="mt-6">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -37,10 +43,20 @@ export default function EpisodeView({
           </h3>
           <span className="text-sm text-slate-500">
             {statusLabel[ep.status] ?? ep.status}
-            {ep.isRunning && ` · ${ep.progress}`} · {ep.panelCount} panels · cost so far {usd(ep.costUsd)}
+            {ep.isRunning && ` · ${ep.progress}`}
+            {left && ` · ${left}`}{' '}
+            · {ep.panelCount} panels · cost so far {usd(ep.costUsd)}
           </span>
         </div>
 
+        {!ep.isRunning && ep.panels.some((p) => p.imageFile || p.audioFile) && (
+          <div className="mb-4">
+            <Button variant="secondary" onClick={() => setReading(true)} title="Scroll the panels like a webtoon with the narration playing">
+              Read as a webtoon
+            </Button>
+          </div>
+        )}
+        {reading && <WebtoonReader id={id} ep={ep} stamp={stamp} onClose={() => setReading(false)} />}
         {ep.isRunning && (
           <div className="mb-4 h-2 overflow-hidden rounded bg-slate-200">
             <div className="h-full animate-pulse bg-indigo-500" style={{ width: progressWidth(ep.status) }} />
