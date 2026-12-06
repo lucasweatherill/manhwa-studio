@@ -135,6 +135,10 @@ public sealed class ArcPart
     /// <summary>Panels this part gets; the parts add up to the full episode.</summary>
     public int Panels { get; set; }
 
+    /// <summary>One-line outline of the part: the structure the creator shapes first.</summary>
+    public string Outline { get; set; } = "";
+
+    /// <summary>Detail, added later on request: 2 to 4 sentences.</summary>
     public string Summary { get; set; } = "";
 
     /// <summary>Key beats, one per line.</summary>

@@ -63,7 +63,7 @@ export type Character = {
   stages: CharacterStage[]
 }
 export type CharacterStage = { id: string; label: string; fromPart: number; changes: string; portraitFile: string | null }
-export type ArcPart = { title: string; pace: string; panels: number; summary: string; beats: string; endsOn: string }
+export type ArcPart = { title: string; pace: string; panels: number; outline: string; summary: string; beats: string; endsOn: string }
 export type StoryArc = {
   logline: string
   pacing: string
@@ -154,6 +154,8 @@ export const projects = {
   drawStage: (id: string, cid: string, sid: string) => post<Project>(`${P(id)}/characters/${cid}/stages/${sid}/portrait`),
   planArc: (id: string) => post<Project>(`${P(id)}/arc/plan`),
   saveArc: (id: string, arc: StoryArc) => put<Project>(`${P(id)}/arc`, arc),
+  reviseArc: (id: string, note: string) => post<Project>(`${P(id)}/arc/revise`, { note }),
+  detailArc: (id: string, parts?: number[]) => post<Project>(`${P(id)}/arc/detail`, { parts }),
   approvePortrait: (id: string, cid: string, approved: boolean) =>
     put<Project>(`${P(id)}/characters/${cid}/approve`, { approved }),
   startEpisode: (id: string, mode: 'test' | 'full', audioOnly = false, newStory = false) =>

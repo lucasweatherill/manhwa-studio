@@ -319,67 +319,178 @@ public sealed class StudioService(
 
     // ---------- Story arc ----------
 
-    /// <summary>Asks the planning model (Opus) for the whole story's arc, paced to fill the target length.</summary>
+    // The arc is built in two stages the creator controls: a short outline first (structure, pacing, one line per
+    // part), which they can edit, reorder or revise with notes; then details (summary, beats, hook) added per part.
+
+    private string StoryBrief(Project p)
+    {
+        var cast = p.Characters.Count == 0
+            ? "None yet; invent what the story needs."
+            : string.Join("\n", p.Characters.Select(c => $"- {c.Describe(null)} (role: {c.Role})"));
+        return $"Title: {p.Title}\nGenre and themes: {p.Genre}\nNarration style: {Prompts.Narration(p.NarrationStyle)}\n" +
+               $"Premise: {p.Premise}\nMain characters:\n{cast}";
+    }
+
+    private static string OutlineSchema =>
+        "Reply with one JSON object only, no markdown: {\"logline\": string, \"pacing\": string, \"parts\": [{\"title\": string, " +
+        "\"pace\": \"fast\"|\"medium\"|\"slow\", \"panels\": number, \"outline\": string}], \"ending\": string, " +
+        "\"character_changes\": [{\"character\": string, \"from_part\": number, \"label\": string, \"changes\": string}]}. " +
+        "title: 2 to 5 words. outline: ONE sentence saying what happens in the part. " +
+        "pacing: 2 or 3 sentences on the rhythm: where the hook lands (first 3 panels), where it slows or speeds up, where the " +
+        "midpoint twist and the climax sit (rough panel numbers). ending: one sentence. " +
+        "character_changes: lasting visible changes to a main character's look as the story develops (e.g. lean and plain to " +
+        "muscular and striking, a scar, new hair, a transformation); from_part is 1-based; label 2 to 4 words; changes one " +
+        "visual phrase of only what is different. An empty list is fine. ";
+
+    private string OutlineRules(Project p, int total, int parts) =>
+        $"The story is narrated over about {p.TargetMinutes} minutes (~{p.TargetMinutes * 150:N0} words) as {total} panels of about " +
+        $"{p.WordsPerPanel} words each. Use about {parts} broad parts whose panels add up to exactly {total}. Size each part to " +
+        "what it carries: do not rush big turns or pad quiet ones. Use the defined characters, and their names, where they fit. " +
+        Prompts.Rules(p.Content);
+
+    /// <summary>Stage 1: the planning model (Opus) drafts a short outline only.</summary>
     public async Task<Project> PlanArcAsync(string id, CancellationToken ct = default)
     {
         var p = await Load(id, ct);
         RequirePremise(p);
         var total = p.FullPanelCount;
-        var words = p.TargetMinutes * 150;
         var parts = Math.Clamp((int)Math.Round(total / 20.0), 3, 16);
-        var system =
-            "You are the head writer of a manhwa recap YouTube channel, planning one complete story before it is written. " +
-            "Reply with one JSON object only, no markdown: {\"logline\": string, \"pacing\": string, \"parts\": [{\"title\": string, " +
-            "\"pace\": \"fast\"|\"medium\"|\"slow\", \"panels\": number, \"summary\": string, \"beats\": [string], \"ends_on\": string}], " +
-            "\"ending\": string, \"character_changes\": [{\"character\": string, \"from_part\": number, \"label\": string, \"changes\": string}]}. " +
-            $"The story is narrated over about {p.TargetMinutes} minutes (~{words:N0} words) as {total} panels of about {p.WordsPerPanel} words each. " +
-            $"Split it into {parts} broad arcs (parts) whose panels add up to exactly {total}. Size each part to what it has to carry: " +
-            "do not rush big turns or pad quiet ones. " +
-            "pacing: 3 to 5 sentences on the overall rhythm: how fast the opening hook lands (within the first 3 panels), where the story " +
-            "slows to build character or tension, where it accelerates, where the midpoint twist and the climax sit (as rough panel numbers), " +
-            "and how breathing room is kept between big moments so a viewer stays for the full length. " +
-            "summary: 2 to 4 sentences on what happens and how the main character changes in that part. " +
-            "beats: 3 to 7 concrete story beats in order. ends_on: the hook or cliffhanger that carries the viewer into the next part. " +
-            "ending: how the story resolves, or the cliffhanger it ends on if it's meant to continue. " +
-            "character_changes: lasting visible changes to a main character's look as the story develops, e.g. a lean, plain boy " +
-            "who becomes muscular and striking after training or awakening, a new scar, cut or dyed hair, aging, a transformation. " +
-            "from_part: the part (1-based) from which the new look applies. label: 2 to 4 words. changes: one visual phrase " +
-            "describing only what is different from their starting look (body, face, hair, posture, aura, signature clothing). " +
-            "Only include real, lasting changes the story needs; an empty list is fine. " +
-            "Use the defined characters, and their names, where they fit. " + Prompts.Rules(p.Content);
-        var cast = p.Characters.Count == 0
-            ? "None yet; invent what the story needs."
-            : string.Join("\n", p.Characters.Select(c => $"- {c.Describe(null)} (role: {c.Role})"));
-        var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nNarration style: {Prompts.Narration(p.NarrationStyle)}\n" +
-                   $"Premise: {p.Premise}\nMain characters:\n{cast}";
-        var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel, maxTokens: 12000);
+        var system = "You are the head writer of a manhwa recap YouTube channel, outlining one complete story before it is " +
+                     "written. Keep it brief: the creator will shape the structure before any detail is added. " +
+                     OutlineSchema + OutlineRules(p, total, parts);
+        var (json, cost) = await ChatJsonAsync(system, StoryBrief(p), ct, models.PlanModel, maxTokens: 6000);
+        return await SaveOutlineAsync(id, json, cost, total, previous: null, ct);
+    }
 
-        var arc = new StoryArc
+    /// <summary>Stage 1, again: revise the current outline following the creator's notes.</summary>
+    public async Task<Project> ReviseArcAsync(string id, string note, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var arc = p.Arc ?? throw new InvalidOperationException("Plan an outline first.");
+        if (string.IsNullOrWhiteSpace(note))
         {
-            Logline = Str(json["logline"]) ?? "",
-            Pacing = Str(json["pacing"]) ?? "",
-            Ending = Str(json["ending"]) ?? "",
-            PlannedForPanels = total,
-            CostUsd = cost,
-            Parts = (json["parts"] as JsonArray ?? []).Select(n => new ArcPart
+            throw new ArgumentException("Write what you'd like changed.");
+        }
+        var total = p.FullPanelCount;
+        var current = new JsonObject
+        {
+            ["logline"] = arc.Logline,
+            ["pacing"] = arc.Pacing,
+            ["parts"] = new JsonArray(arc.Parts.Select(x => (JsonNode)new JsonObject
             {
-                Title = Str(n?["title"]) ?? "",
-                Pace = Str(n?["pace"]) ?? "medium",
-                Panels = int.TryParse(n?["panels"]?.ToString(), out var k) ? Math.Max(1, k) : 1,
-                Summary = Str(n?["summary"]) ?? "",
-                Beats = string.Join("\n", (n?["beats"] as JsonArray ?? []).Select(Str).OfType<string>()),
-                EndsOn = Str(n?["ends_on"]) ?? "",
-            }).ToList(),
+                ["title"] = x.Title, ["pace"] = x.Pace, ["panels"] = x.Panels, ["outline"] = OutlineOf(x),
+            }).ToArray()),
+            ["ending"] = arc.Ending,
         };
-        if (arc.Parts.Count == 0)
+        var system = "You are the head writer of a manhwa recap YouTube channel. The creator has an outline and wants changes. " +
+                     "Apply their notes faithfully; keep everything they did not ask to change as it is, including their own edits. " +
+                     OutlineSchema + OutlineRules(p, total, arc.Parts.Count);
+        var user = $"{StoryBrief(p)}\n\nCURRENT OUTLINE\n{current.ToJsonString()}\n\nCREATOR'S NOTES\n{note.Trim()}";
+        var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel, maxTokens: 6000);
+        return await SaveOutlineAsync(id, json, cost, total, previous: arc, ct);
+    }
+
+    /// <summary>Stage 2: adds a summary, beats and closing hook to the chosen parts (all parts without detail if none given).</summary>
+    public async Task<Project> DetailArcAsync(string id, IReadOnlyList<int>? partIndexes, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var arc = p.Arc ?? throw new InvalidOperationException("Plan an outline first.");
+        var targets = (partIndexes is { Count: > 0 }
+                ? partIndexes.Where(i => i >= 0 && i < arc.Parts.Count)
+                : Enumerable.Range(0, arc.Parts.Count).Where(i => string.IsNullOrWhiteSpace(arc.Parts[i].Beats)))
+            .Distinct().OrderBy(i => i).ToList();
+        if (targets.Count == 0)
+        {
+            throw new InvalidOperationException("Every part already has detail. Pick a part to redo.");
+        }
+        var outline = $"Logline: {arc.Logline}\nPacing: {arc.Pacing}\n" +
+                      string.Join("\n", arc.Parts.Select((x, i) =>
+                          $"Part {i + 1}: {x.Title} ({x.Panels} panels, {x.Pace} pace). {OutlineOf(x)}" +
+                          (i < arc.Parts.Count && !targets.Contains(i) && x.Beats.Length > 0 ? $" Beats: {x.Beats.Replace("\n", "; ")}" : ""))) +
+                      $"\nEnding: {arc.Ending}";
+        var system =
+            "You are the head writer of a manhwa recap YouTube channel. The creator has approved this outline; add detail to the " +
+            "parts listed, staying faithful to each part's outline line and to the parts around it. Reply with one JSON object " +
+            "only, no markdown: {\"parts\": [{\"part\": number, \"summary\": string, \"beats\": [string], \"ends_on\": string}]}. " +
+            "part: the 1-based part number. summary: 2 to 4 sentences on what happens and how the main character changes. " +
+            "beats: concrete story beats in order, roughly one per 3 to 6 panels of the part (at least 3). " +
+            "ends_on: the hook or cliffhanger into the next part. " + Prompts.Rules(p.Content);
+        var user = $"{StoryBrief(p)}\n\nOUTLINE\n{outline}\n\nAdd detail to parts: {string.Join(", ", targets.Select(i => i + 1))}.";
+        var (json, cost) = await ChatJsonAsync(system, user, ct, models.PlanModel, maxTokens: Math.Min(16000, 2500 + targets.Count * 900));
+
+        var details = (json["parts"] as JsonArray ?? [])
+            .Select(n => (Index: (int.TryParse(n?["part"]?.ToString(), out var k) ? k : 0) - 1, Node: n))
+            .Where(x => targets.Contains(x.Index))
+            .ToList();
+        if (details.Count == 0)
+        {
+            throw new InvalidOperationException("The planning model returned no detail. Try again.");
+        }
+        return await store.UpdateAsync(id, x =>
+        {
+            if (x.Arc is null)
+            {
+                return;
+            }
+            foreach (var (index, node) in details)
+            {
+                if (index >= x.Arc.Parts.Count)
+                {
+                    continue;
+                }
+                var part = x.Arc.Parts[index];
+                part.Summary = Str(node?["summary"]) ?? part.Summary;
+                part.Beats = string.Join("\n", (node?["beats"] as JsonArray ?? []).Select(Str).OfType<string>());
+                part.EndsOn = Str(node?["ends_on"]) ?? part.EndsOn;
+            }
+            x.Arc.CostUsd += cost;
+            x.SpentUsd += cost;
+        }, ct);
+    }
+
+    /// <summary>The one-line outline, falling back to the summary for arcs planned before outlines existed.</summary>
+    public static string OutlineOf(ArcPart x) => string.IsNullOrWhiteSpace(x.Outline) ? x.Summary : x.Outline;
+
+    private async Task<Project> SaveOutlineAsync(string id, JsonNode json, decimal cost, int total, StoryArc? previous, CancellationToken ct)
+    {
+        var parts = (json["parts"] as JsonArray ?? []).Select(n => new ArcPart
+        {
+            Title = Str(n?["title"]) ?? "",
+            Pace = Str(n?["pace"]) is "fast" or "slow" or "medium" ? Str(n?["pace"])! : "medium",
+            Panels = int.TryParse(n?["panels"]?.ToString(), out var k) ? Math.Max(1, k) : 1,
+            Outline = Str(n?["outline"]) ?? "",
+        }).ToList();
+        if (parts.Count == 0)
         {
             throw new InvalidOperationException("The planning model returned no story parts. Try again.");
         }
-        FitPanels(arc.Parts, total);
+        FitPanels(parts, total);
+        // A revision keeps the detail of any part whose outline line did not change.
+        if (previous is not null)
+        {
+            foreach (var part in parts)
+            {
+                if (previous.Parts.FirstOrDefault(o => OutlineOf(o) == part.Outline && o.Title == part.Title) is { } same)
+                {
+                    part.Summary = same.Summary;
+                    part.Beats = same.Beats;
+                    part.EndsOn = same.EndsOn;
+                }
+            }
+        }
+        var arc = new StoryArc
+        {
+            Logline = Str(json["logline"]) ?? previous?.Logline ?? "",
+            Pacing = Str(json["pacing"]) ?? previous?.Pacing ?? "",
+            Ending = Str(json["ending"]) ?? previous?.Ending ?? "",
+            PlannedForPanels = total,
+            CostUsd = (previous?.CostUsd ?? 0) + cost,
+            Parts = parts,
+        };
         var changes = (json["character_changes"] as JsonArray ?? [])
             .Select(n => (Name: Str(n?["character"]) ?? "", Stage: new CharacterStage
             {
-                FromPart = int.TryParse(n?["from_part"]?.ToString(), out var f) ? Math.Clamp(f, 1, arc.Parts.Count) : 2,
+                FromPart = int.TryParse(n?["from_part"]?.ToString(), out var f) ? Math.Clamp(f, 1, parts.Count) : 2,
                 Label = Str(n?["label"]) ?? "New look",
                 Changes = Str(n?["changes"]) ?? "",
             }))
@@ -776,7 +887,7 @@ public sealed class StudioService(
         // changes are withheld, so nothing from the future leaks into the text or the image prompts.
         string PlanUpTo(int part) =>
             string.Join("\n", arc.Parts.Take(part + 1).Select((x, i) =>
-                $"Part {i + 1}: {x.Title} ({x.Panels} panels, {x.Pace} pace). {x.Summary}" +
+                $"Part {i + 1}: {x.Title} ({x.Panels} panels, {x.Pace} pace). {(x.Summary.Length > 0 ? x.Summary : x.Outline)}" +
                 (i < part ? $" (already written; ended on: {x.EndsOn})" : ""))) +
             (part < arc.Parts.Count - 1 ? "\n(Later parts exist but are deliberately not shown. Do not anticipate them.)" : "") +
             string.Concat(p.Characters.SelectMany(c => c.Stages.Where(st => st.FromPart <= part + 1).Select(st =>
@@ -819,15 +930,15 @@ public sealed class StudioService(
                 ? "Nothing yet: this is the opening, start with a strong hook."
                 : "Story so far (last panels): " + string.Join(" ", panels.TakeLast(8).Select(q => q.Narration));
             var beatList = beats.Count == 0
-                ? $"Cover this part's summary: {x.Summary}"
+                ? $"Cover this part: {(x.Summary.Length > 0 ? x.Summary : x.Outline)}"
                 : "These panels MUST dramatise these beats, in this order, each one shown on the page, not skipped or summarised " +
                   $"away (about {Math.Max(1, count / beats.Count)} panels per beat; give big beats more):\n" +
                   string.Join("\n", beats.Select((b, n) => $"  Beat {firstBeat + n + 1}: {b}")) +
                   (firstBeat > 0 ? $"\nBeats 1 to {firstBeat} of this part are already written; do not repeat them." : "") +
                   (last ? "" : "\nDo not go past the last beat listed here; the rest of this part is written in the next batch.");
             var task = $"NOW WRITE: the next {count} panels of part {part + 1} \"{x.Title}\" at a {x.Pace} pace ({PaceGuide(x.Pace)}).\n" +
-                       $"Part summary: {x.Summary}\n{beatList}\n" +
-                       (last ? $"End the last panel on this hook: {x.EndsOn}" : "Do not end the part yet; stop mid-part with forward momentum.") +
+                       $"Part outline: {x.Outline}\n" + (x.Summary.Length > 0 ? $"Part summary: {x.Summary}\n" : "") + $"{beatList}\n" +
+                       (last && x.EndsOn.Length > 0 ? $"End the last panel on this hook: {x.EndsOn}" : last ? "End the part on a hook." : "Do not end the part yet; stop mid-part with forward momentum.") +
                        "\nFor each panel, set \"beat\" to the number of the beat it shows.";
             var system = baseSystem.Replace(
                 $"Write exactly {panelCount} panels that tell a complete, gripping episode with a hook, rising tension and a cliffhanger. ",

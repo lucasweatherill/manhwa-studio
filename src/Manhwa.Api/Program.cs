@@ -262,6 +262,12 @@ projects.MapPost("/{id}/characters/{cid}/stages/{sid}/portrait", (string id, str
 projects.MapPost("/{id}/arc/plan", (string id, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.PlanArcAsync(id, ct)));
 
+projects.MapPost("/{id}/arc/revise", (string id, ArcNote req, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.ReviseArcAsync(id, req.Note ?? "", ct)));
+
+projects.MapPost("/{id}/arc/detail", (string id, ArcDetail req, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.DetailArcAsync(id, req.Parts, ct)));
+
 projects.MapPut("/{id}/arc", (string id, StoryArc arc, ProjectStore store, CancellationToken ct) => Handle(async () =>
     await store.UpdateAsync(id, p =>
     {
@@ -392,6 +398,8 @@ internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);
 
 internal sealed record NewProject(string? Title);
 
+internal sealed record ArcNote(string? Note);
+internal sealed record ArcDetail(List<int>? Parts);
 internal sealed record StoryUpdate(string? Title, string? Genre, ContentSettings? Content, string? Premise, string? NarrationStyle, int? TargetMinutes, int? WordsPerPanel);
 
 internal sealed record StyleEdit(string? Name, string? Prompt);
