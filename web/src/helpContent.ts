@@ -45,6 +45,7 @@ export const pageHelp: Record<string, PageHelp> = {
     sections: [
       { target: 'chars-toolbar', title: 'Add characters', body: 'Suggest a cast from your story, or add characters one by one. The count shows how many portraits are accepted.' },
       { target: 'chars-cards', title: 'Character cards', body: 'Describe each character (age, looks, traits, outfit), draw the portrait and accept it when it looks right. Add outfits for different scenes, character sheets, and later looks for changes over the story.' },
+      { target: 'chars-turnaround', title: 'Turnaround', body: 'After you accept a full-body portrait, draw three-quarter, side and back views. Check each against the key details (which side an earring or scar is on) and redraw a wrong view on its own, with a note on what to fix. Colour swatches are read from the portrait. The turnaround goes with the character to every panel.' },
       { target: 'chars-voices', title: 'Character voices', body: 'Optional: main characters say short quoted lines in their own voices while the narrator reads the rest. Each voiced line is an extra recording.' },
       { target: 'chars-pronunciation', title: 'Pronunciation', body: 'Tell the narrator how to say names and made-up words. Only the voice hears the respelling; captions keep the real spelling.' },
     ],

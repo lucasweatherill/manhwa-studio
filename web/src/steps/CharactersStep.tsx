@@ -36,6 +36,7 @@ const newCharacter = (n: number): Character => ({
   heightCm: 175,
   bodyStyle: 'Athletic',
   traits: '',
+  keyDetails: '',
   outfit: '',
   portraitFile: null,
   portraitApproved: false,
@@ -143,8 +144,8 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
         </p>
       )}
       <p className="mb-4 text-sm text-slate-500">
-        Draw one portrait at a time ($0.0075 each). Redraw until you like it, then accept it. Accepted portraits are
-        used as the reference for that character in every panel. Leave the outfit blank to have one designed from your
+        Draw one full-body portrait at a time ($0.015 each). Redraw until you like it, then accept it. Accepted portraits
+        are the reference for that character in every sheet and panel. Leave the outfit blank to have one designed from your
         story's theme.
       </p>
 
@@ -154,7 +155,7 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
             <div>
               <div className="flex aspect-[3/4] items-center justify-center overflow-hidden rounded-lg bg-slate-100">
                 {c.portraitFile ? (
-                  <img src={projects.file(id, c.portraitFile)} alt={c.name} className="h-full w-full object-cover" />
+                  <img src={projects.file(id, c.portraitFile)} alt={c.name} className="h-full w-full object-contain" />
                 ) : (
                   <span className="px-4 text-center text-xs text-slate-400">No portrait yet</span>
                 )}
@@ -234,6 +235,19 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
                   <Combo multi listId="traits" value={c.traits} options={options.traits} onChange={(v) => edit(i, { traits: v })} />
                 </Field>
               </div>
+              <div className="sm:col-span-2 lg:col-span-4">
+                <Field
+                  label="Key details"
+                  hint="What must look the same from every side. Say which side using the character's own left or right, e.g. silver earring in left ear only, scar across right cheek"
+                >
+                  <input
+                    className={inputClass}
+                    value={c.keyDetails ?? ''}
+                    placeholder="e.g. red ribbon tied on left wrist, braid over right shoulder"
+                    onChange={(e) => edit(i, { keyDetails: e.target.value })}
+                  />
+                </Field>
+              </div>
               <div className="sm:col-span-2 lg:col-span-3">
                 <Field label="Outfit" hint="Blank = designed from the story theme when the portrait is drawn">
                   <input className={inputClass} value={c.outfit} onChange={(e) => edit(i, { outfit: e.target.value })} />
@@ -258,9 +272,18 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
               <div className="border-t border-slate-100 pt-4 md:col-span-2">
                 <h4 className="mb-1 font-semibold">Character sheet</h4>
                 <p className="mb-3 text-xs text-slate-500">
-                  Built from the accepted portrait. The outfit sheet is sent with this character to every panel, and the
-                  story picks which outfit they wear in each scene.
+                  Built from the accepted full-body portrait. Draw the turnaround first and check each view against the key
+                  details; redraw a wrong view on its own. The turnaround and outfit sheet go with this character to every
+                  panel, and the story picks which outfit they wear in each scene.
                 </p>
+                <Turnaround
+                  projectId={id}
+                  c={c}
+                  busy={busy}
+                  onDraw={(view, note) =>
+                    charAction(view ? `view-${view}-${c.id}` : `turn-${c.id}`, () => projects.drawTurnaround(id, c.id, view, note))
+                  }
+                />
                 <div className="mb-3 space-y-2">
                   <div className="grid gap-2 text-sm sm:grid-cols-[160px_1fr_auto]">
                     <span className="self-center font-medium text-slate-700">1. Everyday</span>
@@ -310,7 +333,8 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
                 <div className="grid gap-4 lg:grid-cols-2">
                   {(
                     [
-                      { page: 'poses', label: 'Poses and expressions', file: c.poseSheetFile, ok: true },
+                      { page: 'expressions', label: 'Expressions', file: c.expressionSheetFile ?? null, ok: true },
+                      { page: 'poses', label: 'Poses', file: c.poseSheetFile, ok: true },
                       { page: 'outfits', label: 'Outfits', file: c.outfitSheetFile, ok: c.outfits.some((o) => o.description.trim()) },
                     ] as const
                   ).map((sheet) => (
@@ -333,7 +357,7 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
                         disabled={busy !== null || !sheet.ok}
                         onClick={() => charAction(`sheet-${sheet.page}-${c.id}`, () => projects.drawSheet(id, c.id, sheet.page))}
                       >
-                        {sheet.file ? `Redraw ${sheet.label.toLowerCase()}` : `Draw ${sheet.label.toLowerCase()} sheet`} (2K, ~$0.04)
+                        {sheet.file ? `Redraw ${sheet.label.toLowerCase()}` : `Draw ${sheet.label.toLowerCase()} sheet`} (2K, ~$0.08)
                       </Button>
                     </div>
                   ))}
@@ -671,5 +695,111 @@ function VoicesSection({
         </>
       )}
     </section>
+  )
+}
+
+const VIEWS = [
+  { key: 'threequarter', label: 'Three-quarter' },
+  { key: 'side', label: 'Side' },
+  { key: 'back', label: 'Back' },
+] as const
+
+/** Front (the portrait), three-quarter, side and back views, each redrawable on its own, with the colour swatches. */
+function Turnaround({
+  projectId,
+  c,
+  busy,
+  onDraw,
+}: {
+  projectId: string
+  c: Character
+  busy: string | null
+  onDraw: (view?: string, note?: string) => void
+}) {
+  const [notes, setNotes] = useState<Record<string, string>>({})
+  const views = c.views ?? {}
+  const any = Object.keys(views).length > 0
+  const frames = [{ key: 'front', label: 'Front (portrait)', file: c.portraitFile }, ...VIEWS.map((v) => ({ ...v, file: views[v.key] ?? null }))]
+  return (
+    <div className="mb-6 rounded-lg border border-slate-200 p-3" data-help="chars-turnaround">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h5 className="font-semibold">Turnaround</h5>
+        <Button
+          variant={any ? 'secondary' : 'primary'}
+          busy={busy === `turn-${c.id}`}
+          disabled={busy !== null}
+          onClick={() => {
+            if (any && !confirm('Redraw all three views?')) return
+            onDraw()
+          }}
+        >
+          {any ? 'Redraw all views' : 'Draw turnaround'} (~$0.05)
+        </Button>
+      </div>
+      {c.keyDetails?.trim() ? (
+        <p className="mb-3 rounded bg-sky-50 p-2 text-xs text-sky-900">
+          Check every view shows: <strong>{c.keyDetails}</strong>. In the front view the character's left is on your right; in
+          the side view only their left side shows; in the back view their left is on your left.
+        </p>
+      ) : (
+        <p className="mb-3 rounded bg-amber-50 p-2 text-xs text-amber-900">
+          Add key details above (an earring, scar or braid and which side it's on) so every view keeps them in place.
+        </p>
+      )}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {frames.map((f) => (
+          <div key={f.key}>
+            <div className="flex aspect-[3/4] items-center justify-center overflow-hidden rounded bg-slate-100">
+              {f.file ? (
+                <a href={projects.file(projectId, f.file)} target="_blank" rel="noreferrer" className="h-full w-full">
+                  <img src={projects.file(projectId, f.file)} alt={f.label} className="h-full w-full object-contain" />
+                </a>
+              ) : (
+                <span className="px-2 text-center text-xs text-slate-400">Not drawn yet</span>
+              )}
+            </div>
+            <p className="mt-1 text-xs font-medium text-slate-600">{f.label}</p>
+            {f.key !== 'front' && any && (
+              <div className="mt-1 space-y-1">
+                {f.file && <input
+                  className={inputClass + ' text-xs'}
+                  placeholder="What's wrong? e.g. earring on wrong ear"
+                  value={notes[f.key] ?? ''}
+                  onChange={(e) => setNotes((n) => ({ ...n, [f.key]: e.target.value }))}
+                />}
+                <Button
+                  variant="secondary"
+                  busy={busy === `view-${f.key}-${c.id}`}
+                  disabled={busy !== null}
+                  onClick={() => onDraw(f.key, notes[f.key])}
+                >
+                  {f.file ? 'Redraw this view' : 'Draw this view'} ($0.015)
+                </Button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {(c.palette ?? []).length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-3">
+          {c.palette!.map((w) => (
+            <div key={w.name + w.hex} className="flex items-center gap-1 text-xs text-slate-600">
+              <span className="inline-block h-5 w-5 rounded border border-slate-300" style={{ background: w.hex }} />
+              {w.name} <span className="text-slate-400">{w.hex}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {c.turnaroundFile && (
+        <a
+          href={projects.file(projectId, c.turnaroundFile)}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-2 inline-block text-xs text-sky-700 underline"
+        >
+          Open the whole turnaround sheet
+        </a>
+      )}
+    </div>
   )
 }

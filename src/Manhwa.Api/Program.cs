@@ -652,8 +652,12 @@ projects.MapPut("/{id}/characters", (string id, List<Character> incoming, Projec
             {
                 c.PortraitFile = old.PortraitFile;
                 c.PortraitApproved = old.PortraitApproved;
+                c.Views = old.Views;
+                c.TurnaroundFile = old.TurnaroundFile;
+                c.ExpressionSheetFile = old.ExpressionSheetFile;
                 c.PoseSheetFile = old.PoseSheetFile;
                 c.OutfitSheetFile = old.OutfitSheetFile;
+                c.Palette = old.Palette;
                 foreach (var st in c.Stages)
                 {
                     var before = old.Stages.FirstOrDefault(o => o.Id == st.Id);
@@ -665,8 +669,7 @@ projects.MapPut("/{id}/characters", (string id, List<Character> incoming, Projec
             {
                 c.PortraitFile = null;
                 c.PortraitApproved = false;
-                c.PoseSheetFile = null;
-                c.OutfitSheetFile = null;
+                c.ClearSheets();
                 c.Stages.ForEach(st => st.PortraitFile = null);
             }
             c.HeightCm = Math.Clamp(c.HeightCm, 120, 230);
@@ -686,6 +689,9 @@ projects.MapPost("/{id}/characters/{cid}/outfits/suggest", (string id, string ci
 
 projects.MapPost("/{id}/characters/{cid}/sheet/{page}", (string id, string cid, string page, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.DrawSheetAsync(id, cid, page, ct)));
+
+projects.MapPost("/{id}/characters/{cid}/turnaround", (string id, string cid, ViewRedraw? req, IServiceProvider sp, CancellationToken ct) =>
+    Studio(sp, s => s.DrawTurnaroundAsync(id, cid, req?.View, req?.Note, ct)));
 
 projects.MapPost("/{id}/characters/{cid}/stages/{sid}/portrait", (string id, string cid, string sid, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.DrawStagePortraitAsync(id, cid, sid, ct)));
@@ -1075,6 +1081,7 @@ internal sealed record StyleEdit(string? Name, string? Prompt);
 internal sealed record ChooseStyle(int Index);
 
 internal sealed record Approve(bool Approved);
+internal sealed record ViewRedraw(string? View, string? Note);
 
 internal sealed record StartEpisode(string? Mode, bool? AudioOnly, bool? NewStory, int? Part);
 

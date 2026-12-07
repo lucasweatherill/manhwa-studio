@@ -97,10 +97,12 @@ public static partial class Sequel
                 {
                     c.PortraitFile = stagePortrait;
                     c.PortraitApproved = true;
+                    // The sheets show the starting look.
+                    c.ClearSheets();
                 }
             }
             c.Stages = [];
-            files.AddRange([c.PortraitFile, c.PoseSheetFile, c.OutfitSheetFile]);
+            files.AddRange([c.PortraitFile, c.TurnaroundFile, c.ExpressionSheetFile, c.PoseSheetFile, c.OutfitSheetFile, .. c.Views.Values]);
         }
         foreach (var name in files.OfType<string>().Distinct())
         {

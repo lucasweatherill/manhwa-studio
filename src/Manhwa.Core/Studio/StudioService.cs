@@ -105,10 +105,13 @@ public sealed class StudioService(
             "You are a manhwa story planner. Reply with one JSON object only, no markdown: {\"characters\": [{\"name\": string, " +
             "\"role\": string, \"sex\": \"Male\"|\"Female\", \"age\": number, \"race\": string, \"hair_colour\": string, \"hair_style\": string, " +
             "\"eye_colour\": string, \"height_cm\": number, \"body_style\": \"Petite\"|\"Slim\"|\"Average\"|\"Athletic\"|\"Muscular\"|\"Stocky\"|\"Heavy-set\", " +
-            "\"traits\": string, \"outfit\": string}]}. " +
+            "\"traits\": string, \"key_details\": string, \"outfit\": string}]}. " +
             $"Propose 3 to {Math.Min(5, room)} main characters that the story needs. " +
             "outfit: their everyday clothing, designed from the story's setting, era, climate and genre, in one phrase. " +
             "traits: 2 to 4 short visual or personality tags. " +
+            "key_details: 1 to 3 distinctive visual details that identify them at a glance, giving the side for anything " +
+            "one-sided by the character's own left or right, e.g. \"silver hoop earring in left ear only, thin scar across " +
+            "right eyebrow\"; empty if nothing stands out. " +
             "hair_style: one of Bald, Buzz cut, Short and neat, Fade, Undercut, Slicked back, Side part, Curtain bangs, " +
             "Spiky, Messy, Medium length, Long and straight, Long and wavy, Curly, Afro, Ponytail, High ponytail, Bun, Braids, " +
             "Twin tails, Bob, Pixie cut, Dreadlocks; vary them across the cast. " + Prompts.Rules(p.Content);
@@ -129,6 +132,7 @@ public sealed class StudioService(
             HeightCm = Math.Clamp(Int(c?["height_cm"]) ?? 175, 140, 210),
             BodyStyle = Str(c?["body_style"]) ?? "Average",
             Traits = Str(c?["traits"]) ?? "",
+            KeyDetails = Str(c?["key_details"]) ?? "",
             Outfit = Str(c?["outfit"]) ?? "",
         }).ToList();
 
@@ -170,9 +174,9 @@ public sealed class StudioService(
 
         var refs = style.SampleFile is { } sample ? new List<string> { await DataUrl(id, sample, ct) } : null;
         var prompt =
-            $"{style.Prompt}. Character reference portrait of {c.Look()}. Upper body, facing the viewer, neutral expression, " +
-            $"plain light grey background, drawn in the same art style as the reference image. {Prompts.Guard(p.Content, c.Age < 18)}";
-        var img = await DrawSafeAsync(p, prompt, "3:4", "1K", "low", refs, ct);
+            $"{style.Prompt}. Character reference image of {c.Look()}. {FrontView}" +
+            $"{KeyDetailsLine(c)}Drawn in the same art style as the reference image. {SheetRules}{Prompts.Guard(p.Content, c.Age < 18)}";
+        var img = await DrawSafeAsync(p, prompt, "3:4", "1K", "high", refs, ct);
         var file = $"portrait-{c.Id}-{Stamp()}.png";
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
         cost += img.CostUsd;
@@ -185,8 +189,7 @@ public sealed class StudioService(
                 target.PortraitFile = file;
                 target.PortraitApproved = false;
                 // Sheets were drawn from the old portrait.
-                target.PoseSheetFile = null;
-                target.OutfitSheetFile = null;
+                target.ClearSheets();
             }
             x.SpentUsd += cost;
         }, ct);
@@ -226,69 +229,247 @@ public sealed class StudioService(
         }, ct);
     }
 
-    /// <summary>
-    /// Draws one page of the character sheet at 2K from the accepted portrait and the style sample:
-    /// "poses" = turnaround, expressions and action poses; "outfits" = full body in every outfit, left to right.
-    /// </summary>
-    public async Task<Project> DrawSheetAsync(string id, string characterId, string page, CancellationToken ct = default)
+    // The character sheet follows the usual reference-sheet method: one full-body, neutral, front-facing source image;
+    // that image (and later the checked turnaround) is the only character reference; the details that identify the
+    // character are repeated in every prompt with left and right spelled out; each sheet holds only a few figures; and
+    // a wrong turnaround view is redrawn on its own rather than redrawing the whole sheet.
+
+    private const string FrontView =
+        "Full body from head to shoes, standing straight in a relaxed neutral pose, arms at the sides, facing the viewer, " +
+        "neutral expression, even soft lighting. The character's left side is on the viewer's right. ";
+
+    private const string SheetRules =
+        "Plain light grey background, even lighting. No text, no labels, no captions, no extra characters. ";
+
+    /// <summary>The turnaround views drawn one at a time, with where the character's left and right fall in each.</summary>
+    public static readonly IReadOnlyDictionary<string, (string Label, string Prompt)> TurnaroundViews =
+        new Dictionary<string, (string, string)>
+        {
+            ["threequarter"] = ("Three-quarter view",
+                "Three-quarter view: the whole body turned 45 degrees towards the viewer's left, head turned the same way, so " +
+                "the character's left side is nearer the viewer and their right side is partly hidden. "),
+            ["side"] = ("Side view",
+                "Side profile view: the whole body facing the viewer's left, so only the character's left side is visible; " +
+                "anything on their right side is hidden behind them. "),
+            ["back"] = ("Back view",
+                "Back view: facing directly away from the viewer, so the back of the head, hair and outfit show, and the " +
+                "character's left side is on the viewer's left. "),
+        };
+
+    private static string KeyDetailsLine(Character c) =>
+        string.IsNullOrWhiteSpace(c.KeyDetails)
+            ? ""
+            : $"Key details that must be drawn exactly, on the stated side, wherever they are visible: {c.KeyDetails.Trim()}. ";
+
+    private static string PaletteLine(Character c) =>
+        c.Palette.Count == 0
+            ? ""
+            : "Use exactly these colours: " + string.Join(", ", c.Palette.Select(w => $"{w.Name.ToLowerInvariant()} {w.Hex}")) + ". ";
+
+    private static Character RequireAcceptedPortrait(Project p, string characterId)
     {
-        var p = await Load(id, ct);
-        var style = p.Style ?? throw new InvalidOperationException("Choose an art style first.");
         var c = p.Characters.FirstOrDefault(x => x.Id == characterId) ?? throw new KeyNotFoundException("No such character.");
         if (c.PortraitFile is null || !c.PortraitApproved)
         {
             throw new InvalidOperationException("Accept a portrait first; the sheet is drawn from it.");
         }
-        var refs = new List<string> { await DataUrl(id, c.PortraitFile, ct) };
-        if (style.SampleFile is { } sample)
+        return c;
+    }
+
+    /// <summary>
+    /// Reads the character's colours (hair, skin, eyes, main outfit colours) from the accepted portrait with the vision
+    /// model, so later sheets repeat exact colours. Returns no swatches if the model's reply can't be read.
+    /// </summary>
+    private async Task<(List<Swatch> Palette, decimal Cost)> ReadPaletteAsync(string id, Character c, CancellationToken ct)
+    {
+        try
         {
-            refs.Add(await DataUrl(id, sample, ct));
+            var result = await client.ChatWithImagesAsync(models.VisionModel,
+                "You pick colour swatches for a character reference sheet. Reply with one JSON object only, no markdown: " +
+                "{\"palette\": [{\"name\": string, \"hex\": string}]}. Give 5 to 7 swatches read from the picture: hair, skin, " +
+                "eyes, then the main outfit colours and any accent. name: 1 to 3 words. hex: like #1A1A1A.",
+                $"Character: {c.Look()}", [await DataUrl(id, c.PortraitFile!, ct)],
+                new JsonObject { ["max_tokens"] = 400 }, ct);
+            var text = result.Content;
+            var a = text.IndexOf('{');
+            var b = text.LastIndexOf('}');
+            var json = a >= 0 && b > a ? JsonNode.Parse(text[a..(b + 1)]) : null;
+            var palette = (json?["palette"] as JsonArray ?? [])
+                .Select(n => new Swatch { Name = Str(n?["name"])?.Trim() ?? "", Hex = (Str(n?["hex"]) ?? "").Trim().ToUpperInvariant() })
+                .Where(w => w.Name.Length > 0 && System.Text.RegularExpressions.Regex.IsMatch(w.Hex, "^#[0-9A-F]{6}$"))
+                .Take(8)
+                .ToList();
+            return (palette, result.CostUsd);
         }
+        catch (Exception e) when (e is OpenRouterException or HttpRequestException or JsonException or InvalidOperationException)
+        {
+            Console.WriteLine($"  (couldn't read colour swatches from the portrait: {e.Message})");
+            return ([], 0);
+        }
+    }
+
+    /// <summary>
+    /// Draws turnaround views (three-quarter, side, back) one at a time from the accepted full-body portrait, then puts
+    /// the portrait and the views side by side with the colour swatches. With no view given, draws every view; with a
+    /// view and an optional note ("the braid is missing"), redraws just that one.
+    /// </summary>
+    public async Task<Project> DrawTurnaroundAsync(string id, string characterId, string? view, string? note, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var style = p.Style ?? throw new InvalidOperationException("Choose an art style first.");
+        var c = RequireAcceptedPortrait(p, characterId);
+        if (view is not null && !TurnaroundViews.ContainsKey(view))
+        {
+            throw new ArgumentException("View must be threequarter, side or back.");
+        }
+        decimal cost = 0;
+        var palette = c.Palette;
+        if (palette.Count == 0)
+        {
+            (palette, var paletteCost) = await ReadPaletteAsync(id, c, ct);
+            cost += paletteCost;
+            c.Palette = palette;
+        }
+        // The full-body portrait is the only character reference; it is already in the chosen style.
+        var refs = new List<string> { await DataUrl(id, c.PortraitFile!, ct) };
+        var fix = string.IsNullOrWhiteSpace(note) ? "" : $"Correction from the last attempt: {note.Trim()}. ";
+        var todo = view is null ? TurnaroundViews.Keys.ToList() : [view];
+        var drawn = await Task.WhenAll(todo.Select(async v =>
+        {
+            var prompt =
+                $"{style.Prompt}. The same character as the reference image: {c.Look()}. {TurnaroundViews[v].Prompt}" +
+                "Full body from head to shoes, standing straight in the same relaxed neutral pose, neutral expression. " +
+                "Identical face, hair, body proportions and outfit to the reference image. " +
+                $"{KeyDetailsLine(c)}{PaletteLine(c)}{fix}{SheetRules}{Prompts.Guard(p.Content, c.Age < 18)}";
+            try
+            {
+                var img = await WithRetry(() => DrawSafeAsync(p, prompt, "3:4", "1K", "high", refs, ct));
+                var file = $"view-{v}-{c.Id}-{Stamp()}.png";
+                await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
+                return (View: v, File: (string?)file, img.CostUsd, Error: (string?)null);
+            }
+            catch (Exception e) when (e is OpenRouterException or HttpRequestException or InvalidOperationException)
+            {
+                // Keep the views that worked; this one can be redrawn on its own.
+                return (View: v, File: null, CostUsd: 0m, Error: e.Message);
+            }
+        }));
+        cost += drawn.Sum(d => d.CostUsd);
+        var failed = drawn.Where(d => d.File is null).ToList();
+        if (failed.Count == drawn.Length)
+        {
+            throw new InvalidOperationException(failed[0].Error);
+        }
+
+        var views = new Dictionary<string, string>(c.Views);
+        foreach (var d in drawn.Where(d => d.File is not null))
+        {
+            views[d.View] = d.File!;
+        }
+        var sheet = await StitchTurnaroundAsync(id, c, views, palette);
+
+        var saved = await store.UpdateAsync(id, x =>
+        {
+            if (x.Characters.FirstOrDefault(y => y.Id == characterId) is { } target && target.PortraitFile == c.PortraitFile)
+            {
+                target.Palette = palette;
+                target.Views = views;
+                target.TurnaroundFile = sheet ?? target.TurnaroundFile;
+            }
+            x.SpentUsd += cost;
+        }, ct);
+        if (failed.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The {string.Join(" and ", failed.Select(f => TurnaroundViews[f.View].Label.ToLowerInvariant()))} couldn't be drawn " +
+                $"({failed[0].Error}). The other views were saved; redraw the missing one on its own.");
+        }
+        return saved;
+    }
+
+    /// <summary>Front (the portrait), three-quarter, side and back side by side over the colour swatches; null if ffmpeg fails.</summary>
+    private async Task<string?> StitchTurnaroundAsync(string id, Character c, Dictionary<string, string> views, List<Swatch> palette)
+    {
+        var files = new List<string> { store.FilePath(id, c.PortraitFile!) };
+        files.AddRange(TurnaroundViews.Keys.Where(views.ContainsKey).Select(v => store.FilePath(id, views[v])));
+        var name = $"turnaround-{c.Id}-{Stamp()}.png";
+        try
+        {
+            await ffmpeg.StitchSheetAsync(files, palette.Select(w => w.Hex).ToList(), store.FilePath(id, name));
+            return name;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine($"  (couldn't put the turnaround sheet together: {e.Message})");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Draws one more sheet from the accepted portrait (and the turnaround, once drawn): "expressions" = six heads,
+    /// "poses" = four full-body action poses, "outfits" = full body in every outfit, left to right.
+    /// </summary>
+    public async Task<Project> DrawSheetAsync(string id, string characterId, string page, CancellationToken ct = default)
+    {
+        var p = await Load(id, ct);
+        var style = p.Style ?? throw new InvalidOperationException("Choose an art style first.");
+        var c = RequireAcceptedPortrait(p, characterId);
+        // The character images are the only references: the portrait, then the checked turnaround if there is one.
+        var refs = new List<string> { await DataUrl(id, c.PortraitFile!, ct) };
+        if (c.TurnaroundFile is { } turn && File.Exists(store.FilePath(id, turn)))
+        {
+            refs.Add(await DataUrl(id, turn, ct));
+        }
+        var same = refs.Count > 1
+            ? "The same person as the reference images (a full-body front view, then a turnaround of front, three-quarter, side and back). "
+            : "The same person as the reference image. ";
+        var identity = $"{KeyDetailsLine(c)}{PaletteLine(c)}";
+        var guard = Prompts.Guard(p.Content, c.Age < 18);
 
         string prompt;
-        if (page == "poses")
+        switch (page)
         {
-            prompt =
-                $"{style.Prompt}. Character model sheet of {c.Look()}. The same person as the first reference image, " +
-                "in the art style of the second. Plain light grey background, evenly spaced, no overlap. " +
-                "Top row: full-body turnaround, front view, three-quarter view, side view and back view, standing relaxed. " +
-                "Bottom left: six head-and-shoulders expressions: neutral, smiling, angry, shocked, sad, determined. " +
-                "Bottom right: three full-body action poses that suit their role: walking, running, and a dynamic signature pose. " +
-                $"Identical face, hair, body proportions and outfit in every drawing. {Prompts.Guard(p.Content, c.Age < 18)}";
-        }
-        else if (page == "outfits")
-        {
-            var outfits = c.AllOutfits;
-            if (outfits.Count < 2)
-            {
-                throw new InvalidOperationException("Add or suggest some outfits first.");
-            }
-            var list = string.Join("; ", outfits.Select((o, i) => $"{i + 1}) {o.Description}"));
-            prompt =
-                $"{style.Prompt}. Outfit sheet: {outfits.Count} full-body front views of the same character standing side by side, " +
-                $"left to right, each wearing a different outfit: {list}. Character: {c.Look(null)}. " +
-                "The same person as the first reference image, in the art style of the second. Identical face, hair and body " +
-                $"proportions in every figure, neutral standing pose, plain light grey background, evenly spaced. {Prompts.Guard(p.Content, c.Age < 18)}";
-        }
-        else
-        {
-            throw new ArgumentException("Page must be poses or outfits.");
+            case "expressions":
+                prompt =
+                    $"{style.Prompt}. Expression sheet of {c.Look()}. {same}Six head-and-shoulders drawings in two rows of " +
+                    "three, all facing the viewer, evenly spaced: neutral, smiling, angry, shocked, sad, determined. " +
+                    $"Identical face, hair and outfit collar in every drawing. {identity}{SheetRules}{guard}";
+                break;
+            case "poses":
+                prompt =
+                    $"{style.Prompt}. Pose sheet of {c.Look()}. {same}Four full-body drawings in one row, evenly spaced, no " +
+                    $"overlap, poses that suit their role ({c.Role}): walking, running, a confident standing pose, and a dynamic " +
+                    $"signature action pose. Identical face, hair, body proportions and outfit in every drawing. {identity}{SheetRules}{guard}";
+                break;
+            case "outfits":
+                var outfits = c.AllOutfits;
+                if (outfits.Count < 2)
+                {
+                    throw new InvalidOperationException("Add or suggest some outfits first.");
+                }
+                var list = string.Join("; ", outfits.Select((o, i) => $"{i + 1}) {o.Description}"));
+                prompt =
+                    $"{style.Prompt}. Outfit sheet: {outfits.Count} full-body front views of the same character standing side by " +
+                    $"side, left to right, each wearing a different outfit: {list}. Character: {c.Look(null)}. {same}" +
+                    "Identical face, hair and body proportions in every figure, neutral standing pose, evenly spaced. " +
+                    $"{KeyDetailsLine(c)}{SheetRules}{guard}";
+                break;
+            default:
+                throw new ArgumentException("Page must be expressions, poses or outfits.");
         }
 
-        var img = await DrawSafeAsync(p, prompt, "16:9", "2K", "low", refs, ct);
+        var img = await DrawSafeAsync(p, prompt, "16:9", "2K", "high", refs, ct);
         var file = $"sheet-{page}-{c.Id}-{Stamp()}.png";
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
         return await store.UpdateAsync(id, x =>
         {
             if (x.Characters.FirstOrDefault(y => y.Id == characterId) is { } target)
             {
-                if (page == "poses")
+                switch (page)
                 {
-                    target.PoseSheetFile = file;
-                }
-                else
-                {
-                    target.OutfitSheetFile = file;
+                    case "expressions": target.ExpressionSheetFile = file; break;
+                    case "poses": target.PoseSheetFile = file; break;
+                    default: target.OutfitSheetFile = file; break;
                 }
             }
             x.SpentUsd += img.CostUsd;
@@ -314,8 +495,8 @@ public sealed class StudioService(
         var prompt =
             $"{style.Prompt}. Character reference portrait of {c.Look()}, later in the story: {stage.Changes}. " +
             "Clearly the same person as the first reference image (same face shape, eye colour and identity), with these changes " +
-            "shown clearly. Upper body, facing the viewer, neutral expression, plain light grey background, in the art style of " +
-            $"the second reference image. {Prompts.Guard(p.Content, c.Age < 18)}";
+            $"shown clearly. {FrontView}{KeyDetailsLine(c)}In the art style of the second reference image. " +
+            $"{SheetRules}{Prompts.Guard(p.Content, c.Age < 18)}";
         var img = await DrawSafeAsync(p, prompt, "3:4", "1K", "low", refs, ct);
         var file = $"stage-{c.Id}-{stage.Id}-{Stamp()}.png";
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
@@ -1095,6 +1276,14 @@ public sealed class StudioService(
                 refs.Add(await Ref(portrait));
             }
         }
+        // Then each character's checked turnaround (the starting look only), then outfit sheets, while there is room.
+        foreach (var c in inPanel.Where(c => c.TurnaroundFile is not null && c.StageAt(panel.Part) is null))
+        {
+            if (refs.Count < 10)
+            {
+                refs.Add(await Ref(c.TurnaroundFile!));
+            }
+        }
         foreach (var c in inPanel.Where(c => c.OutfitSheetFile is not null))
         {
             if (refs.Count < 10)
@@ -1111,7 +1300,10 @@ public sealed class StudioService(
             ? ""
             : " Characters, in the same order as their reference portraits: " + string.Join("; ", inPanel.Select((c, k) =>
                 $"character {k + 1} is {c.Look(OutfitFor(c))}" + (c.StageAt(panel.Part) is { } st ? $", now changed: {st.Changes}" : ""))) +
-              ". Each character must match their reference portrait (face, hair, body); clothing as described.";
+              ". Each character must match their reference portrait (face, hair, body); clothing as described." +
+              (inPanel.Any(c => c.TurnaroundFile is not null && c.StageAt(panel.Part) is null)
+                  ? " Turnaround sheets after the portraits show the same characters from the front, side and back; keep one-sided details on the correct side."
+                  : "");
         var scene = WithoutNames(panel.ImagePrompt, p.Characters, inPanel);
         var prompt = $"{style.Prompt}. {panel.Shot} shot. {scene}.{who} {Prompts.ReferenceUse}{Prompts.Guard(p.Content, inPanel.Any(c => c.Age < 18))}";
         var quality = inPanel.Count >= 2 ? "high" : "low";

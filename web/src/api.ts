@@ -70,6 +70,11 @@ export type Character = {
   /** Voice for this character's quoted lines when character voices are on; null = the narrator says them. */
   voice?: string | null
   outfits: Outfit[]
+  keyDetails?: string
+  palette?: { name: string; hex: string }[]
+  views?: Record<string, string>
+  turnaroundFile?: string | null
+  expressionSheetFile?: string | null
   poseSheetFile: string | null
   outfitSheetFile: string | null
   stages: CharacterStage[]
@@ -264,8 +269,11 @@ export const projects = {
   suggestCast: (id: string) => post<Project>(`${P(id)}/characters/suggest`),
   drawPortrait: (id: string, cid: string) => post<Project>(`${P(id)}/characters/${cid}/portrait`),
   suggestOutfits: (id: string, cid: string) => post<Project>(`${P(id)}/characters/${cid}/outfits/suggest`),
-  drawSheet: (id: string, cid: string, page: 'poses' | 'outfits') =>
+  drawSheet: (id: string, cid: string, page: 'expressions' | 'poses' | 'outfits') =>
     post<Project>(`${P(id)}/characters/${cid}/sheet/${page}`),
+  /** Draws every turnaround view, or with a view just that one (with an optional note on what to fix). */
+  drawTurnaround: (id: string, cid: string, view?: string, note?: string) =>
+    post<Project>(`${P(id)}/characters/${cid}/turnaround`, { view: view ?? null, note: note ?? null }),
   drawStage: (id: string, cid: string, sid: string) => post<Project>(`${P(id)}/characters/${cid}/stages/${sid}/portrait`),
   planArc: (id: string) => post<Project>(`${P(id)}/arc/plan`),
   saveArc: (id: string, arc: StoryArc) => put<Project>(`${P(id)}/arc`, arc),

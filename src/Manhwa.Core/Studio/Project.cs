@@ -104,7 +104,16 @@ public sealed class Character
     public int HeightCm { get; set; } = 175;
     public string BodyStyle { get; set; } = "Athletic";
     public string Traits { get; set; } = "";
+
+    /// <summary>
+    /// The few details that identify the character in every view, with one-sided ones given by the character's own left
+    /// or right, e.g. "silver hoop earring in left ear only, scar across right cheek". Checked on every turnaround view.
+    /// </summary>
+    public string KeyDetails { get; set; } = "";
     public string Outfit { get; set; } = "";
+
+    /// <summary>Colour swatches read from the accepted portrait (hair, skin, eyes, outfit), repeated in sheet prompts.</summary>
+    public List<Swatch> Palette { get; set; } = [];
     public string? PortraitFile { get; set; }
     public bool PortraitApproved { get; set; }
 
@@ -114,7 +123,19 @@ public sealed class Character
     /// <summary>Extra outfits for the story's scenes (the everyday outfit is <see cref="Outfit"/>).</summary>
     public List<OutfitOption> Outfits { get; set; } = [];
 
-    /// <summary>Character sheet page 1: turnaround, expressions and poses in the everyday outfit.</summary>
+    /// <summary>
+    /// Turnaround views drawn one at a time from the full-body portrait (the front view), keyed "threequarter", "side"
+    /// and "back", so a wrong view can be redrawn on its own.
+    /// </summary>
+    public Dictionary<string, string> Views { get; set; } = [];
+
+    /// <summary>Front, three-quarter, side and back side by side with the palette swatches; sent with this character to panels.</summary>
+    public string? TurnaroundFile { get; set; }
+
+    /// <summary>Six head-and-shoulders expressions.</summary>
+    public string? ExpressionSheetFile { get; set; }
+
+    /// <summary>Four full-body action poses (older stories: turnaround, expressions and poses on one page).</summary>
     public string? PoseSheetFile { get; set; }
 
     /// <summary>Character sheet page 2: the same character full body in each outfit, left to right.</summary>
@@ -122,6 +143,17 @@ public sealed class Character
 
     /// <summary>How the character's look changes over the story, in story order.</summary>
     public List<CharacterStage> Stages { get; set; } = [];
+
+    /// <summary>Forgets every sheet drawn from the portrait (they must be redrawn from a new one).</summary>
+    public void ClearSheets()
+    {
+        Views = [];
+        TurnaroundFile = null;
+        ExpressionSheetFile = null;
+        PoseSheetFile = null;
+        OutfitSheetFile = null;
+        Palette = [];
+    }
 
     /// <summary>The latest stage reached by a story part (1-based), or null for the starting look.</summary>
     public CharacterStage? StageAt(int part) =>
@@ -187,7 +219,16 @@ public sealed class Character
         $"a {Age}-year-old {Race} {Sex.ToLowerInvariant()}, {HeightWord} ({HeightCm} cm), {BodyStyle.ToLowerInvariant()} build, " +
         $"{Hair}, {EyeColour.ToLowerInvariant()} eyes" +
         (string.IsNullOrWhiteSpace(Traits) ? "" : $", {Traits.Trim()}") +
+        (string.IsNullOrWhiteSpace(KeyDetails) ? "" : $", {KeyDetails.Trim()}") +
         (string.IsNullOrWhiteSpace(outfit) ? "" : $", wearing {outfit.Trim()}");
+}
+
+public sealed class Swatch
+{
+    public string Name { get; set; } = "";
+
+    /// <summary>Hex colour, e.g. "#1A1A1A".</summary>
+    public string Hex { get; set; } = "";
 }
 
 public sealed class StoryArc

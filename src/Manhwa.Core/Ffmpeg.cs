@@ -174,6 +174,55 @@ public sealed class Ffmpeg
             outFile,
         ]);
 
+    /// <summary>
+    /// Puts character views side by side at the same height on a light grey page, with a row of colour swatches
+    /// (hex like "#1A1A1A") underneath. Used for the turnaround sheet.
+    /// </summary>
+    public async Task StitchSheetAsync(IReadOnlyList<string> images, IReadOnlyList<string> hexColours, string outFile)
+    {
+        if (images.Count == 0)
+        {
+            throw new ArgumentException("No images to put together.");
+        }
+        const int h = 1024, swatch = 120, gap = 20;
+        var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error" };
+        foreach (var img in images)
+        {
+            args.AddRange(["-i", img]);
+        }
+        var f = new StringBuilder();
+        for (var i = 0; i < images.Count; i++)
+        {
+            f.Append(CultureInfo.InvariantCulture, $"[{i}:v]scale=-2:{h},format=rgb24[v{i}];");
+        }
+        if (images.Count > 1)
+        {
+            for (var i = 0; i < images.Count; i++)
+            {
+                f.Append(CultureInfo.InvariantCulture, $"[v{i}]");
+            }
+            f.Append(CultureInfo.InvariantCulture, $"hstack=inputs={images.Count}[row];");
+        }
+        else
+        {
+            f.Append("[v0]null[row];");
+        }
+        var colours = hexColours
+            .Select(c => c.Trim().TrimStart('#'))
+            .Where(c => c.Length == 6 && c.All(Uri.IsHexDigit))
+            .ToList();
+        var band = colours.Count == 0 ? 0 : swatch + 2 * gap;
+        f.Append(CultureInfo.InvariantCulture, $"[row]pad=iw:ih+{band}:0:0:color=0xD9D9D9");
+        for (var k = 0; k < colours.Count; k++)
+        {
+            f.Append(CultureInfo.InvariantCulture,
+                $",drawbox=x={gap + k * (swatch + gap)}:y={h + gap}:w={swatch}:h={swatch}:color=0x{colours[k]}:t=fill");
+        }
+        f.Append("[out]");
+        args.AddRange(["-filter_complex", f.ToString(), "-map", "[out]", "-frames:v", "1", outFile]);
+        await RunAsync(_ffmpeg, args);
+    }
+
     private static async Task<string> RunAsync(string exe, IEnumerable<string> args, string? workDir = null)
     {
         var psi = new ProcessStartInfo(exe)
