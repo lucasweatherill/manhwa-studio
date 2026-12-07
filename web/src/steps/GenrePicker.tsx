@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { inputClass } from '../ui'
+import { fandomDefaults } from './fandoms'
 
 /** Popular manhwa (Korean), manga (Japanese) and manhua (Chinese) genres, grouped; pick any number. */
 export const genreGroups: { name: string; items: string[] }[] = [
@@ -80,11 +81,38 @@ function compose(genres: string[], picked: string[], own: string) {
 
 const toggle = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item])
 
-export default function GenrePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export default function GenrePicker({
+  value,
+  onChange,
+  onFandom,
+}: {
+  value: string
+  onChange: (v: string) => void
+  /** Called when a fan fiction world is newly picked, so the form can set fitting defaults. */
+  onFandom?: (world: string) => void
+}) {
   const initial = parse(value)
   const [genres, setGenres] = useState<string[]>(initial.genres)
   const [picked, setPicked] = useState<string[]>(initial.picked)
   const [own, setOwn] = useState(initial.own)
+  const [applied, setApplied] = useState<string | null>(null)
+
+  /** Picking a fan fiction world fills in fitting genres and themes (only if none are picked yet). */
+  function pickGenre(item: string) {
+    const on = !genres.includes(item)
+    const world = item.startsWith('Fan fiction: ') ? item.slice('Fan fiction: '.length) : null
+    const d = on && world ? fandomDefaults[world] : undefined
+    if (!d || !world) {
+      update({ genres: toggle(genres, item) })
+      return
+    }
+    // The world leads; one world at a time.
+    const others = genres.filter((g) => !g.startsWith('Fan fiction: '))
+    const nextGenres = [item, ...others, ...d.genres.filter((g) => !others.includes(g))]
+    update({ genres: nextGenres, picked: picked.length ? picked : d.themes })
+    setApplied(world)
+    onFandom?.(world)
+  }
 
   function update(next: { genres?: string[]; picked?: string[]; own?: string }) {
     const g = next.genres ?? genres
@@ -113,13 +141,19 @@ export default function GenrePicker({ value, onChange }: { value: string; onChan
                   copyright claims, and the image model may soften famous characters. Original characters in the world are safest.
                 </p>
               )}
+              {g.name === 'Fan fiction' && applied && (
+                <p className="mb-2 rounded bg-indigo-50 px-2 py-1 text-xs text-indigo-800">
+                  Set up for {applied}: fitting genres, themes and narration style, plus 4 art styles that suit the world on the Style
+                  tab (the closest to the source is picked). Change any of them.
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 {g.items.map((item) => (
                   <button
                     key={item}
                     type="button"
                     className={chip(genres.includes(item))}
-                    onClick={() => update({ genres: toggle(genres, item) })}
+                    onClick={() => pickGenre(item)}
                   >
                     {genres.includes(item) && genres.length > 1 ? `${genres.indexOf(item) + 1}. ` : ''}
                     {item}

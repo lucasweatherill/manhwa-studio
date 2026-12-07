@@ -348,7 +348,30 @@ projects.MapPut("/{id}", (string id, StoryUpdate req, ProjectStore store, Cancel
         p.NarrationStyle = req.NarrationStyle?.Trim() ?? p.NarrationStyle;
         p.TargetMinutes = Math.Clamp(req.TargetMinutes ?? p.TargetMinutes, 1, 600);
         p.WordsPerPanel = Math.Clamp(req.WordsPerPanel ?? p.WordsPerPanel, 8, 60);
+        // A fan fiction world gets art styles that suit it, with the closest to the source picked, until the creator
+        // makes styles of their own.
+        FandomStyles.ApplyDefaults(p);
     }, ct)));
+
+// The fan fiction world's 4 ready-made styles, replacing the current ones (free, no model call). The first is picked.
+projects.MapPost("/{id}/styles/presets", (string id, ProjectStore store, CancellationToken ct) => Handle(async () =>
+    await store.UpdateAsync(id, p =>
+    {
+        var world = FandomStyles.WorldOf(p.Genre) ?? throw new InvalidOperationException("Pick a fan fiction world on the Story tab first.");
+        var presets = FandomStyles.PresetsFor(world);
+        if (presets.Count == 0)
+        {
+            throw new InvalidOperationException($"There are no ready-made styles for {world} yet. Use \"Suggest 4 styles\" instead.");
+        }
+        p.Styles = presets;
+        p.ChosenStyle = 0;
+    }, ct)));
+
+// Which fan fiction world the story is set in, and whether it has ready-made styles.
+projects.MapGet("/{id}/styles/world", async (string id, ProjectStore store, CancellationToken ct) =>
+    await store.GetAsync(id, ct) is { } p && FandomStyles.WorldOf(p.Genre) is { } w
+        ? Results.Ok(new { World = w, HasPresets = FandomStyles.All.ContainsKey(w) })
+        : Results.Ok(new { World = (string?)null, HasPresets = false }));
 
 projects.MapPost("/{id}/styles/suggest", (string id, IServiceProvider sp, CancellationToken ct) =>
     Studio(sp, s => s.SuggestStylesAsync(id, ct)));

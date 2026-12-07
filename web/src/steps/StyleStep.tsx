@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { projects } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, inputClass } from '../ui'
@@ -28,7 +28,12 @@ export default function StyleStep({ project, run }: StepProps) {
   const [busy, setBusy] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<number, string>>({})
   const [custom, setCustom] = useState({ name: '', prompt: '' })
+  const [world, setWorld] = useState<{ world: string | null; hasPresets: boolean } | null>(null)
   const id = project.id
+
+  useEffect(() => {
+    projects.styleWorld(id).then(setWorld).catch(() => setWorld(null))
+  }, [id, project.genre])
 
   async function act(key: string, action: Parameters<StepProps['run']>[0]) {
     setBusy(key)
@@ -53,6 +58,25 @@ export default function StyleStep({ project, run }: StepProps) {
 
   return (
     <div>
+      {world?.world && world.hasPresets && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm">
+          <p className="flex-1">
+            <b>{world.world}</b> fan fiction: the 4 ready-made styles below suit this world, and the first (closest to the source's
+            look) is picked by default. Draw samples to compare, or ask Opus for 4 more tailored to your premise.
+          </p>
+          <Button
+            variant="secondary"
+            busy={busy === 'presets'}
+            disabled={busy !== null}
+            onClick={() => {
+              if (project.styles.some((s) => s.sampleFile) && !confirm(`Replace the current styles with the ${world.world} styles?`)) return
+              act('presets', () => projects.stylePresets(id))
+            }}
+          >
+            Use the {world.world} styles (free)
+          </Button>
+        </div>
+      )}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Button
           variant={project.styles.length ? 'secondary' : 'primary'}

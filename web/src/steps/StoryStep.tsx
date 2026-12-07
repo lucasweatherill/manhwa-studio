@@ -3,6 +3,7 @@ import { projects, type StoryFields } from '../api'
 import type { StepProps } from '../ProjectPage'
 import { Button, Combo, Field, SaveBadge, inputClass, useAutosave } from '../ui'
 import GenrePicker from './GenrePicker'
+import { fandomDefaults } from './fandoms'
 import ContentPicker from './ContentPicker'
 import PreviouslyPanel from './PreviouslyPanel'
 
@@ -54,7 +55,11 @@ export default function StoryStep({ project, setProject, run }: StepProps) {
         </Field>
         <div className="text-sm">
           <span className="mb-1 block font-medium text-slate-700">Genre and theme</span>
-          <GenrePicker value={form.genre} onChange={(genre) => set({ genre })} />
+          <GenrePicker
+            value={form.genre}
+            onChange={(genre) => set({ genre })}
+            onFandom={(world) => fandomDefaults[world] && set({ narrationStyle: fandomDefaults[world].narration })}
+          />
           <span className="mt-1 block text-xs text-slate-500">The art style samples and character outfits are based on this.</span>
         </div>
         <ContentPicker value={form.content} onChange={(content) => set({ content })} />

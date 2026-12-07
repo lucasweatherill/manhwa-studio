@@ -43,6 +43,13 @@ public sealed class StudioService(
             "no characters, plot, objects, props, screens, interfaces, effects or settings. " +
             Prompts.Rules(p.Content);
         var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nNarration style: {p.NarrationStyle}\nPremise: {p.Premise}";
+        if (FandomStyles.WorldOf(p.Genre) is { } world)
+        {
+            var look = FandomStyles.All.TryGetValue(world, out var f) ? f.Look : "the look fans of it would expect";
+            system += $" This is fan fiction set in the world of {world}. Make the first style match the source's usual look ({look}) " +
+                      "and the other three fitting variations a fan would enjoy. Describe each look in plain visual terms only: never " +
+                      "name the franchise, a studio, an artist or a character in a prompt, since image models refuse those.";
+        }
         var (json, cost) = await ChatJsonAsync(system, user, ct);
 
         var styles = (json["styles"] as JsonArray ?? [])
