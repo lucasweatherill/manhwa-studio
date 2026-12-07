@@ -59,6 +59,7 @@ export type Character = {
   age: number
   race: string
   hairColour: string
+  hairStyle?: string
   eyeColour: string
   heightCm: number
   bodyStyle: string

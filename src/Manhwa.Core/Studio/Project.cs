@@ -97,6 +97,9 @@ public sealed class Character
     public int Age { get; set; } = 25;
     public string Race { get; set; } = "East Asian";
     public string HairColour { get; set; } = "Black";
+
+    /// <summary>Hairstyle, e.g. "Short and neat", "Fade", "Ponytail" or "Bald". Stated in every picture so hair isn't messy by default. Empty for characters made before this existed.</summary>
+    public string HairStyle { get; set; } = "";
     public string EyeColour { get; set; } = "Brown";
     public int HeightCm { get; set; } = 175;
     public string BodyStyle { get; set; } = "Athletic";
@@ -146,6 +149,28 @@ public sealed class Character
         _ => "very tall",
     };
 
+    /// <summary>The hair as image prompts state it: style first, tidy unless a messy style was chosen.</summary>
+    private string Hair
+    {
+        get
+        {
+            var style = (HairStyle ?? "").Trim();
+            var colour = HairColour.Trim().ToLowerInvariant();
+            if (style.Length == 0)
+            {
+                return $"{colour} hair";
+            }
+            if (style.Equals("Bald", StringComparison.OrdinalIgnoreCase) || style.Contains("shaved head", StringComparison.OrdinalIgnoreCase))
+            {
+                return "completely bald, clean-shaven head with no hair";
+            }
+            var tidy = style.Contains("messy", StringComparison.OrdinalIgnoreCase) || style.Contains("spiky", StringComparison.OrdinalIgnoreCase)
+                ? ""
+                : ", neatly styled and tidy";
+            return $"{colour} hair in a {style.ToLowerInvariant()} hairstyle{tidy}";
+        }
+    }
+
     /// <summary>The fixed visual description repeated in every image prompt for this character.</summary>
     public string Describe() => Describe(Outfit);
 
@@ -160,7 +185,7 @@ public sealed class Character
 
     public string Look(string? outfit) =>
         $"a {Age}-year-old {Race} {Sex.ToLowerInvariant()}, {HeightWord} ({HeightCm} cm), {BodyStyle.ToLowerInvariant()} build, " +
-        $"{HairColour.ToLowerInvariant()} hair, {EyeColour.ToLowerInvariant()} eyes" +
+        $"{Hair}, {EyeColour.ToLowerInvariant()} eyes" +
         (string.IsNullOrWhiteSpace(Traits) ? "" : $", {Traits.Trim()}") +
         (string.IsNullOrWhiteSpace(outfit) ? "" : $", wearing {outfit.Trim()}");
 }

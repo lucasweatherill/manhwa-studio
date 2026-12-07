@@ -8,13 +8,18 @@ const options = {
   role: ['Main character', 'Love interest', 'Rival', 'Villain', 'Mentor', 'Sidekick', 'Family member'],
   sex: ['Male', 'Female'],
   race: ['Korean', 'Japanese', 'Chinese', 'East Asian', 'Southeast Asian', 'South Asian', 'Caucasian', 'Black', 'Latino', 'Middle Eastern', 'Pacific Islander', 'Mixed', 'Elf', 'Demon', 'Android'],
+  hairStyle: [
+    'Bald', 'Buzz cut', 'Short and neat', 'Fade', 'Undercut', 'Slicked back', 'Side part', 'Curtain bangs', 'Spiky', 'Messy',
+    'Medium length', 'Long and straight', 'Long and wavy', 'Curly', 'Afro', 'Ponytail', 'High ponytail', 'Bun', 'Braids',
+    'Twin tails', 'Bob', 'Pixie cut', 'Dreadlocks',
+  ],
   hair: ['Black', 'Dark brown', 'Brown', 'Blonde', 'Platinum', 'Red', 'Auburn', 'Silver', 'White', 'Blue', 'Pink', 'Purple', 'Green'],
   eyes: ['Brown', 'Dark brown', 'Black', 'Blue', 'Green', 'Grey', 'Hazel', 'Amber', 'Red', 'Gold', 'Violet'],
   body: ['Slim', 'Athletic', 'Muscular', 'Average', 'Curvy', 'Stocky', 'Heavy-set', 'Petite'],
   traits: [
     'beautiful', 'handsome', 'cute', 'buxom', 'charismatic', 'elegant', 'rugged', 'mysterious', 'intimidating',
     'cold stare', 'gentle smile', 'always smiling', 'regal bearing', 'scar over left eye', 'tattooed arms', 'freckles',
-    'glasses', 'eyepatch', 'pierced ears', 'long flowing hair', 'messy hair', 'glowing eyes',
+    'glasses', 'eyepatch', 'pierced ears', 'glowing eyes', 'beard', 'stubble', 'clean-shaven',
   ],
 }
 
@@ -26,6 +31,7 @@ const newCharacter = (n: number): Character => ({
   age: 25,
   race: 'East Asian',
   hairColour: 'Black',
+  hairStyle: 'Short and neat',
   eyeColour: 'Brown',
   heightCm: 175,
   bodyStyle: 'Athletic',
@@ -200,6 +206,9 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
               </Field>
               <Field label="Race">
                 <Combo listId="races" value={c.race} options={options.race} onChange={(v) => edit(i, { race: v })} />
+              </Field>
+              <Field label="Hairstyle">
+                <Combo listId="hairstyle" value={c.hairStyle ?? ''} options={options.hairStyle} onChange={(v) => edit(i, { hairStyle: v })} />
               </Field>
               <Field label="Hair colour">
                 <Combo listId="hair" value={c.hairColour} options={options.hair} onChange={(v) => edit(i, { hairColour: v })} />

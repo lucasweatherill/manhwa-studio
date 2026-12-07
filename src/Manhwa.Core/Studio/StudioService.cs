@@ -103,12 +103,15 @@ public sealed class StudioService(
         }
         var system =
             "You are a manhwa story planner. Reply with one JSON object only, no markdown: {\"characters\": [{\"name\": string, " +
-            "\"role\": string, \"sex\": \"Male\"|\"Female\", \"age\": number, \"race\": string, \"hair_colour\": string, " +
+            "\"role\": string, \"sex\": \"Male\"|\"Female\", \"age\": number, \"race\": string, \"hair_colour\": string, \"hair_style\": string, " +
             "\"eye_colour\": string, \"height_cm\": number, \"body_style\": \"Petite\"|\"Slim\"|\"Average\"|\"Athletic\"|\"Muscular\"|\"Stocky\"|\"Heavy-set\", " +
             "\"traits\": string, \"outfit\": string}]}. " +
             $"Propose 3 to {Math.Min(5, room)} main characters that the story needs. " +
             "outfit: their everyday clothing, designed from the story's setting, era, climate and genre, in one phrase. " +
-            "traits: 2 to 4 short visual or personality tags. " + Prompts.Rules(p.Content);
+            "traits: 2 to 4 short visual or personality tags. " +
+            "hair_style: one of Bald, Buzz cut, Short and neat, Fade, Undercut, Slicked back, Side part, Curtain bangs, " +
+            "Spiky, Messy, Medium length, Long and straight, Long and wavy, Curly, Afro, Ponytail, High ponytail, Bun, Braids, " +
+            "Twin tails, Bob, Pixie cut, Dreadlocks; vary them across the cast. " + Prompts.Rules(p.Content);
         var existing = p.Characters.Count == 0 ? "none" : string.Join("; ", p.Characters.Select(c => c.Describe()));
         var user = $"Title: {p.Title}\nGenre and themes: {p.Genre}\nPremise: {p.Premise}\nCharacters already defined: {existing}";
         var (json, cost) = await ChatJsonAsync(system, user, ct);
@@ -121,6 +124,7 @@ public sealed class StudioService(
             Age = Int(c?["age"]) ?? 25,
             Race = Str(c?["race"]) ?? "East Asian",
             HairColour = Str(c?["hair_colour"]) ?? "Black",
+            HairStyle = Str(c?["hair_style"]) ?? "Short and neat",
             EyeColour = Str(c?["eye_colour"]) ?? "Brown",
             HeightCm = Math.Clamp(Int(c?["height_cm"]) ?? 175, 140, 210),
             BodyStyle = Str(c?["body_style"]) ?? "Average",
