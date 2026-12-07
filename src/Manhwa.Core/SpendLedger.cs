@@ -26,8 +26,11 @@ public sealed class SpendLedger(string dataDir)
         set => Current.Value = value;
     }
 
-    /// <summary>Today's cap in dollars, or null for no cap.</summary>
-    public Func<decimal?> DailyCap { get; set; } = () => null;
+    /// <summary>The account that owns a story (null for none), so caps and totals are per person.</summary>
+    public Func<string?, string?> OwnerOf { get; set; } = _ => null;
+
+    /// <summary>An account's daily cap in dollars, or null for no cap.</summary>
+    public Func<string?, decimal?> DailyCap { get; set; } = _ => null;
 
     /// <summary>A story's budget in dollars (null for no budget) and what it has spent so far.</summary>
     public Func<string, (decimal? Budget, decimal Spent)> ProjectBudget { get; set; } = _ => (null, 0);
@@ -46,7 +49,9 @@ public sealed class SpendLedger(string dataDir)
         }
     }
 
-    public decimal SpentToday() => Entries().Where(e => e.Day == Today).Sum(e => e.Cost);
+    /// <summary>Today's spend by one account (all of its stories).</summary>
+    public decimal SpentToday(string? owner) =>
+        Entries().Where(e => e.Day == Today && e.ProjectId is not null && OwnerOf(e.ProjectId) == owner).Sum(e => e.Cost);
 
     public decimal SpentOn(string projectId) => Entries().Where(e => e.ProjectId == projectId).Sum(e => e.Cost);
 
@@ -57,9 +62,10 @@ public sealed class SpendLedger(string dataDir)
         {
             return;
         }
-        if (DailyCap() is { } cap)
+        var owner = CurrentProject is { } pid ? OwnerOf(pid) : null;
+        if (CurrentProject is not null && DailyCap(owner) is { } cap)
         {
-            var today = SpentToday();
+            var today = SpentToday(owner);
             if (today >= cap)
             {
                 throw new BudgetException(

@@ -19,6 +19,10 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
   })
+  if (res.status === 401 && !url.startsWith('/api/auth/')) {
+    // Signed out (or the session ended): show the sign-in screen.
+    window.dispatchEvent(new Event('manhwa:signed-out'))
+  }
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`
     try {
@@ -322,4 +326,21 @@ export const projects = {
     }
     return res.blob()
   },
+}
+
+export type Me = { id: string; username: string; isAdmin: boolean; toursSeen: string[] }
+export type UserRow = { id: string; username: string; isAdmin: boolean; createdAt: string }
+
+export const auth = {
+  me: () => call<{ needsSetup: boolean; user: Me | null }>('/api/auth/me'),
+  setup: (username: string, password: string) => post<Me>('/api/auth/setup', { username, password }),
+  login: (username: string, password: string) => post<Me>('/api/auth/login', { username, password }),
+  logout: () => post<object>('/api/auth/logout'),
+  changePassword: (current: string, next: string) => put<object>('/api/account/password', { current, new: next }),
+  tourSeen: (tour: string) => put<Me>('/api/account/tours', { tour }),
+  resetTours: () => put<Me>('/api/account/tours', { reset: true }),
+  users: () => call<UserRow[]>('/api/account/users'),
+  addUser: (username: string, password: string, isAdmin: boolean) => post<UserRow>('/api/account/users', { username, password, isAdmin }),
+  setUserPassword: (id: string, password: string) => put<object>(`/api/account/users/${id}/password`, { password }),
+  removeUser: (id: string) => call<object>(`/api/account/users/${id}`, { method: 'DELETE' }),
 }

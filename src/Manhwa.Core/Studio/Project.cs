@@ -6,6 +6,9 @@ namespace Manhwa.Core.Studio;
 public sealed class Project
 {
     public string Id { get; set; } = "";
+
+    /// <summary>The account that owns this story; only they can see it. Null for stories made before accounts.</summary>
+    public string? OwnerId { get; set; }
     public string Title { get; set; } = "Untitled story";
     public string Genre { get; set; } = "Sci-fi action";
     public string Premise { get; set; } = "";

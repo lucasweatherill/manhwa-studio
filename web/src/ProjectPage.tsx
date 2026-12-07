@@ -69,7 +69,7 @@ export default function ProjectPage({ id, step }: { id: string; step: string }) 
     <section>
       <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-xl font-semibold">{project.title}</h2>
-        <span className="text-sm text-slate-500">
+        <span className="text-sm text-slate-500" data-tour="spent">
           Spent on this story: {usd(project.spentUsd)}
           {project.budgetUsd != null && (
             <span className={project.spentUsd >= project.budgetUsd ? 'font-semibold text-red-700' : ''}>
@@ -82,10 +82,11 @@ export default function ProjectPage({ id, step }: { id: string; step: string }) 
         </span>
       </div>
       <WhatsNext project={project} step={step} voice={voice} />
-      <nav className="mb-6 flex flex-wrap gap-1 rounded-xl bg-slate-200/60 p-1">
+      <nav className="mb-6 flex flex-wrap gap-1 rounded-xl bg-slate-200/60 p-1" data-tour="tabs">
         {steps.map((s) => (
           <a
             key={s.key}
+            data-tour={`tab-${s.key}`}
             href={`#/p/${id}/${s.key}`}
             className={`rounded-lg px-4 py-2 text-sm font-medium ${
               step === s.key ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'

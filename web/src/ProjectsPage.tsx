@@ -45,7 +45,7 @@ export default function ProjectsPage() {
     <section>
       <h2 className="mb-4 text-xl font-semibold">Stories</h2>
       {error && <ErrorBox message={error} />}
-      <form onSubmit={create} className="mb-6 flex gap-2">
+      <form onSubmit={create} className="mb-6 flex gap-2" data-tour="new-story">
         <input
           className={`${inputClass} max-w-md`}
           placeholder="Working title for a new story"
@@ -57,7 +57,7 @@ export default function ProjectsPage() {
         </Button>
       </form>
       {list && list.length === 0 && <p className="text-slate-500">No stories yet. Start one above.</p>}
-      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-tour="story-list">
         {list?.map((p) => (
           <li key={p.id} className="relative">
             <div className="absolute right-3 top-3 flex gap-1">

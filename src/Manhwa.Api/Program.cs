@@ -1,5 +1,10 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Security.Claims;
 using Manhwa.Core;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
 using Manhwa.Core.Studio;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -14,13 +19,18 @@ var dataDir = Path.GetFullPath(builder.Configuration["DataDir"]
 var apiKey = builder.Configuration["OPENROUTER_API_KEY"] ?? builder.Configuration["OpenRouter:ApiKey"];
 
 builder.Services.AddSingleton(new AppSettingsStore(dataDir));
+var users = new UserStore(dataDir);
+builder.Services.AddSingleton(users);
+
+// Who owns each story, cached: used on every story request and every paid call.
+var owners = new ConcurrentDictionary<string, string?>();
 builder.Services.AddSingleton(sp =>
 {
-    var settings = sp.GetRequiredService<AppSettingsStore>();
     var store = sp.GetRequiredService<ProjectStore>();
     return new SpendLedger(dataDir)
     {
-        DailyCap = () => settings.Load().DailyCapUsd,
+        OwnerOf = id => id is null ? null : owners.GetOrAdd(id, k => store.GetAsync(k).GetAwaiter().GetResult()?.OwnerId),
+        DailyCap = owner => users.Get(owner)?.DailyCapUsd,
         ProjectBudget = id => store.GetAsync(id).GetAwaiter().GetResult() is { } p ? (p.BudgetUsd, p.SpentUsd) : (null, 0),
     };
 });
@@ -41,29 +51,219 @@ if (!string.IsNullOrWhiteSpace(apiKey))
 builder.Services.AddSingleton(new ProjectStore(dataDir));
 builder.Services.AddSingleton(new Ffmpeg());
 builder.Services.AddProblemDetails();
+
+// Sign-in with a cookie. Every API call needs a signed-in account except the few marked AllowAnonymous.
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
+{
+    o.Cookie.Name = "manhwa.auth";
+    o.Cookie.HttpOnly = true;
+    o.Cookie.SameSite = SameSiteMode.Lax;
+    o.ExpireTimeSpan = TimeSpan.FromDays(30);
+    o.SlidingExpiration = true;
+    o.Events.OnRedirectToLogin = ctx => { ctx.Response.StatusCode = 401; return Task.CompletedTask; };
+    o.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = 403; return Task.CompletedTask; };
+    // A removed account's cookie stops working at once.
+    o.Events.OnValidatePrincipal = ctx =>
+    {
+        if (users.Get(ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)) is null)
+        {
+            ctx.RejectPrincipal();
+        }
+        return Task.CompletedTask;
+    };
+});
+builder.Services.AddAuthorization(o => o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 builder.Services.AddHostedService<QueueWatcher>();
 
 var app = builder.Build();
-// Paid calls made while handling /api/projects/{id}/... (and the jobs they start) count against that story.
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.UseAuthentication();
+app.UseAuthorization();
+
+// Stories are private to their owner: anyone else gets "not found". Paid calls made while handling
+// /api/projects/{id}/... (and the jobs they start) count against that story.
 app.Use(async (ctx, next) =>
 {
     var parts = ctx.Request.Path.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries);
     if (parts is { Length: >= 3 } && parts[0] == "api" && parts[1] == "projects")
     {
+        var store = ctx.RequestServices.GetRequiredService<ProjectStore>();
+        var owner = owners.GetOrAdd(parts[2], k => store.GetAsync(k).GetAwaiter().GetResult()?.OwnerId);
+        if (!CanSee(ctx.User, owner))
+        {
+            ctx.Response.StatusCode = 404;
+            return;
+        }
         SpendLedger.CurrentProject = parts[2];
     }
     await next();
 });
-app.UseDefaultFiles();
-app.UseStaticFiles();
 
 var api = app.MapGroup("/api");
 
-api.MapGet("/status", (AppSettingsStore store) => new
+api.MapGet("/status", (AppSettingsStore store, HttpContext ctx) => new
 {
     HasKey = !string.IsNullOrWhiteSpace(apiKey),
-    DataDir = dataDir,
+    DataDir = ctx.User.Identity?.IsAuthenticated == true ? dataDir : null,
     Settings = store.Load(),
+}).AllowAnonymous();
+
+// ---------- Accounts ----------
+
+var auth = api.MapGroup("/auth").AllowAnonymous();
+
+auth.MapGet("/me", (HttpContext ctx) =>
+{
+    var me = users.Get(Uid(ctx));
+    return new
+    {
+        NeedsSetup = !users.Any(),
+        User = me is null ? null : new { me.Id, me.Username, me.IsAdmin, me.ToursSeen },
+    };
+});
+
+// The very first account: becomes the admin and takes over every story made before accounts existed.
+auth.MapPost("/setup", async (Credentials req, HttpContext ctx, ProjectStore store, AppSettingsStore settings, CancellationToken ct) =>
+{
+    if (users.Any())
+    {
+        return Results.Problem("Setup is already done. Sign in instead.", statusCode: 400);
+    }
+    try
+    {
+        var old = settings.Load();
+        var admin = await users.CreateAsync(req.Username ?? "", req.Password ?? "", isAdmin: true, ct);
+        admin = await users.ChangeAsync(admin.Id, u => { u.DailyCapUsd = old.DailyCapUsd; u.ConfirmAboveUsd = old.ConfirmAboveUsd; }, ct);
+        foreach (var p in await store.ListAsync(ct))
+        {
+            if (p.OwnerId is null)
+            {
+                await store.UpdateAsync(p.Id, x => x.OwnerId = admin.Id, ct);
+                owners[p.Id] = admin.Id;
+            }
+        }
+        await SignIn(ctx, admin);
+        return Results.Ok(new { admin.Id, admin.Username, admin.IsAdmin, admin.ToursSeen });
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.Problem(ex.Message, statusCode: 400);
+    }
+});
+
+auth.MapPost("/login", async (Credentials req, HttpContext ctx) =>
+{
+    // A short pause makes password guessing slow.
+    await Task.Delay(300);
+    if (users.Verify(req.Username ?? "", req.Password ?? "") is not { } user)
+    {
+        return Results.Problem("Wrong username or password.", statusCode: 401);
+    }
+    await SignIn(ctx, user);
+    return Results.Ok(new { user.Id, user.Username, user.IsAdmin, user.ToursSeen });
+});
+
+auth.MapPost("/logout", async (HttpContext ctx) =>
+{
+    await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+    return Results.Ok(new { });
+});
+
+var account = api.MapGroup("/account");
+
+account.MapPut("/password", async (PasswordChange req, HttpContext ctx, CancellationToken ct) =>
+{
+    var me = users.Get(Uid(ctx))!;
+    if (!UserStore.Check(req.Current ?? "", me.PasswordHash))
+    {
+        return Results.Problem("Your current password is wrong.", statusCode: 400);
+    }
+    try
+    {
+        await users.SetPasswordAsync(me.Id, req.New ?? "", ct);
+        return Results.Ok(new { });
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.Problem(ex.Message, statusCode: 400);
+    }
+});
+
+// Marks a guided tour as seen (finished or skipped), or clears them all to see the tours again.
+account.MapPut("/tours", async (TourSeen req, HttpContext ctx, CancellationToken ct) =>
+{
+    var me = await users.ChangeAsync(Uid(ctx)!, u =>
+    {
+        if (req.Reset == true)
+        {
+            u.ToursSeen.Clear();
+        }
+        else if (req.Tour is { Length: > 0 } t && !u.ToursSeen.Contains(t))
+        {
+            u.ToursSeen.Add(t);
+        }
+    }, ct);
+    return Results.Ok(new { me.Id, me.Username, me.IsAdmin, me.ToursSeen });
+});
+
+// Admins add and remove accounts. There is no open sign-up: the app spends the owner's OpenRouter credit.
+account.MapGet("/users", (HttpContext ctx) =>
+    IsAdmin(ctx) ? Results.Ok(users.All().Select(u => new { u.Id, u.Username, u.IsAdmin, u.CreatedAt })) : Results.StatusCode(403));
+
+account.MapPost("/users", async (NewUser req, HttpContext ctx, CancellationToken ct) =>
+{
+    if (!IsAdmin(ctx))
+    {
+        return Results.StatusCode(403);
+    }
+    try
+    {
+        var u = await users.CreateAsync(req.Username ?? "", req.Password ?? "", req.IsAdmin == true, ct);
+        return Results.Ok(new { u.Id, u.Username, u.IsAdmin, u.CreatedAt });
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.Problem(ex.Message, statusCode: 400);
+    }
+});
+
+account.MapPut("/users/{uid}/password", async (string uid, NewPassword req, HttpContext ctx, CancellationToken ct) =>
+{
+    if (!IsAdmin(ctx))
+    {
+        return Results.StatusCode(403);
+    }
+    try
+    {
+        await users.SetPasswordAsync(uid, req.Password ?? "", ct);
+        return Results.Ok(new { });
+    }
+    catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException)
+    {
+        return Results.Problem(ex.Message, statusCode: 400);
+    }
+});
+
+account.MapDelete("/users/{uid}", async (string uid, HttpContext ctx, CancellationToken ct) =>
+{
+    if (!IsAdmin(ctx))
+    {
+        return Results.StatusCode(403);
+    }
+    if (uid == Uid(ctx))
+    {
+        return Results.Problem("You can't remove your own account.", statusCode: 400);
+    }
+    try
+    {
+        await users.RemoveAsync(uid, ct);
+        return Results.Ok(new { });
+    }
+    catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
+    {
+        return Results.Problem(ex.Message, statusCode: 400);
+    }
 });
 
 api.MapGet("/voices", async (bool? refresh, AppSettingsStore store, IServiceProvider sp, CancellationToken ct) =>
@@ -149,13 +349,13 @@ api.MapPut("/settings/voice", async (VoiceChoice choice, AppSettingsStore store,
 // ---------- Activity ----------
 
 // Every job across all stories (running, or finished in the last day), for the header strip and "done" alerts.
-api.MapGet("/activity", async (ProjectStore store, IServiceProvider sp, CancellationToken ct) =>
+api.MapGet("/activity", async (ProjectStore store, IServiceProvider sp, HttpContext ctx, CancellationToken ct) =>
 {
     var since = DateTimeOffset.UtcNow.AddDays(-1);
     var jobs = new List<object>();
     var studio = sp.GetService<StudioService>();
     const string interrupted = "Interrupted because the app was restarted. Start it again.";
-    foreach (var p in await store.ListAsync(ct))
+    foreach (var p in (await store.ListAsync(ct)).Where(p => CanSee(ctx.User, p.OwnerId)))
     {
         // A job marked as running whose task is gone was interrupted by a restart.
         var live = studio?.IsRunning(p.Id) ?? false;
@@ -217,14 +417,18 @@ api.MapGet("/activity", async (ProjectStore store, IServiceProvider sp, Cancella
 
 // ---------- Spending ----------
 
-api.MapGet("/spending", async (SpendLedger ledger, AppSettingsStore settingsStore, ProjectStore store, CancellationToken ct) =>
+// Your own spending: your stories only (an admin also sees calls made outside any story, like voice samples).
+api.MapGet("/spending", async (SpendLedger ledger, ProjectStore store, HttpContext ctx, CancellationToken ct) =>
 {
-    var entries = ledger.Entries();
-    var settings = settingsStore.Load();
+    var me = users.Get(Uid(ctx))!;
+    var list = (await store.ListAsync(ct)).Where(p => CanSee(ctx.User, p.OwnerId)).ToList();
+    var titles = list.ToDictionary(p => p.Id, p => p.Title);
+    var entries = ledger.Entries()
+        .Where(e => e.ProjectId is { } pid ? titles.ContainsKey(pid) : me.IsAdmin)
+        .ToList();
+    var settings = new { me.DailyCapUsd, me.ConfirmAboveUsd };
     var today = SpendLedger.Today;
     var weekAgo = DateTime.Now.Date.AddDays(-6).ToString("yyyy-MM-dd");
-    var list = await store.ListAsync(ct);
-    var titles = list.ToDictionary(p => p.Id, p => p.Title);
     return new
     {
         Today = entries.Where(e => e.Day == today).Sum(e => e.Cost),
@@ -256,37 +460,37 @@ api.MapGet("/spending", async (SpendLedger ledger, AppSettingsStore settingsStor
     };
 });
 
-api.MapPut("/spending/settings", async (SpendSettings req, AppSettingsStore store, CancellationToken ct) =>
+api.MapPut("/spending/settings", async (SpendSettings req, HttpContext ctx, CancellationToken ct) =>
 {
     if (req.DailyCapUsd is < 0 || req.ConfirmAboveUsd is < 0)
     {
         return Results.Problem("Amounts can't be negative.", statusCode: 400);
     }
-    var updated = await store.UpdateAsync(s => s with { DailyCapUsd = req.DailyCapUsd, ConfirmAboveUsd = req.ConfirmAboveUsd }, ct);
-    return Results.Ok(updated);
+    var me = await users.ChangeAsync(Uid(ctx)!, u => { u.DailyCapUsd = req.DailyCapUsd; u.ConfirmAboveUsd = req.ConfirmAboveUsd; }, ct);
+    return Results.Ok(new { me.DailyCapUsd, me.ConfirmAboveUsd });
 });
 
 // ---------- Projects ----------
 
 var projects = api.MapGroup("/projects");
 
-projects.MapGet("/", async (ProjectStore store, CancellationToken ct) =>
-    (await store.ListAsync(ct)).Select(p => new { p.Id, p.Title, p.Genre, p.UpdatedAt, p.SpentUsd, Characters = p.Characters.Count }));
+projects.MapGet("/", async (ProjectStore store, HttpContext ctx, CancellationToken ct) =>
+    (await store.ListAsync(ct)).Where(p => CanSee(ctx.User, p.OwnerId)).Select(p => new { p.Id, p.Title, p.Genre, p.UpdatedAt, p.SpentUsd, Characters = p.Characters.Count }));
 
-projects.MapPost("/", async (NewProject req, ProjectStore store, CancellationToken ct) =>
-    Results.Ok(await store.CreateAsync(req.Title, ct)));
+projects.MapPost("/", async (NewProject req, ProjectStore store, HttpContext ctx, CancellationToken ct) =>
+    Results.Ok(await Own(store, await store.CreateAsync(req.Title, ct), ctx, ct)));
 
 projects.MapPut("/{id}/budget", (string id, StoryBudget req, ProjectStore store, CancellationToken ct) =>
     req.BudgetUsd is < 0
         ? Task.FromResult(Results.Problem("A budget can't be negative.", statusCode: 400))
         : Handle(() => store.UpdateAsync(id, p => p.BudgetUsd = req.BudgetUsd, ct)));
 
-projects.MapPost("/{id}/duplicate", (string id, ProjectStore store, CancellationToken ct) =>
-    Handle(() => store.DuplicateAsync(id, ct)));
+projects.MapPost("/{id}/duplicate", (string id, ProjectStore store, HttpContext ctx, CancellationToken ct) =>
+    Handle(async () => await Own(store, await store.DuplicateAsync(id, ct), ctx, ct)));
 
 // Season 2: a new story continuing this one (settings, styles, cast in their latest look, and a recap). No model call.
-projects.MapPost("/{id}/sequel", (string id, ProjectStore store, CancellationToken ct) =>
-    Handle(() => store.StartSequelAsync(id, ct)));
+projects.MapPost("/{id}/sequel", (string id, ProjectStore store, HttpContext ctx, CancellationToken ct) =>
+    Handle(async () => await Own(store, await store.StartSequelAsync(id, ct), ctx, ct)));
 
 // The sequel's "Previously" recap and facts, as edited by the creator.
 projects.MapPut("/{id}/previously", (string id, PreviouslyEdit req, ProjectStore store, CancellationToken ct) => Handle(async () =>
@@ -712,7 +916,7 @@ projects.MapGet("/{id}/files/{name}", (string id, string name, ProjectStore stor
     }
 });
 
-app.MapFallbackToFile("index.html");
+app.MapFallbackToFile("index.html").AllowAnonymous();
 
 if (app.Configuration.GetValue("OpenBrowser", false))
 {
@@ -736,6 +940,32 @@ if (app.Configuration.GetValue("OpenBrowser", false))
 }
 
 app.Run();
+
+// Gives a new story to the signed-in account.
+async Task<Project> Own(ProjectStore store, Project p, HttpContext ctx, CancellationToken ct)
+{
+    var uid = Uid(ctx);
+    owners[p.Id] = uid;
+    return await store.UpdateAsync(p.Id, x => x.OwnerId = uid, ct);
+}
+
+static string? Uid(HttpContext ctx) => ctx.User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+static bool IsAdmin(HttpContext ctx) => ctx.User.HasClaim("admin", "true");
+
+// Your own stories; an admin also sees stories from before accounts (no owner).
+static bool CanSee(ClaimsPrincipal user, string? owner) =>
+    user.FindFirstValue(ClaimTypes.NameIdentifier) is { } uid && (owner == uid || (owner is null && user.HasClaim("admin", "true")));
+
+static Task SignIn(HttpContext ctx, AppUser user) =>
+    ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
+        new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, user.Id),
+            new Claim(ClaimTypes.Name, user.Username),
+            new Claim("admin", user.IsAdmin ? "true" : "false"),
+        ], CookieAuthenticationDefaults.AuthenticationScheme)),
+        new AuthenticationProperties { IsPersistent = true });
 
 static async Task<IResult> Handle(Func<Task<Project>> action)
 {
@@ -787,6 +1017,16 @@ internal sealed record VoiceChoice(string? VoiceId);
 internal sealed record CustomVoiceRequest(string? IdOrLink, string? Name);
 
 internal sealed record NewProject(string? Title);
+
+internal sealed record Credentials(string? Username, string? Password);
+
+internal sealed record PasswordChange(string? Current, string? New);
+
+internal sealed record NewUser(string? Username, string? Password, bool? IsAdmin);
+
+internal sealed record NewPassword(string? Password);
+
+internal sealed record TourSeen(string? Tour, bool? Reset);
 
 internal sealed record SpendSettings(decimal? DailyCapUsd, decimal? ConfirmAboveUsd);
 

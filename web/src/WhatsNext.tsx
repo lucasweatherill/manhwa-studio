@@ -37,7 +37,7 @@ export default function WhatsNext({ project, step, voice }: { project: Project; 
   const doneCount = stages.filter((s) => s.state === 'done').length
 
   return (
-    <section className="mb-4 rounded-xl border border-slate-200 bg-white p-3">
+    <section className="mb-4 rounded-xl border border-slate-200 bg-white p-3" data-tour="whats-next">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="text-sm font-semibold text-slate-700">What's next</span>
         <a
