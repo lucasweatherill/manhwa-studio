@@ -22,6 +22,30 @@ public sealed class ProjectStore(string dataDir)
         return Path.Combine(Folder(id), fileName);
     }
 
+    /// <summary>
+    /// Deletes a story by moving its folder (settings, pictures, audio, videos) to {dataDir}/trash, so it can still be
+    /// restored by moving the folder back into projects.
+    /// </summary>
+    public async Task DeleteAsync(string id, CancellationToken ct = default)
+    {
+        var gate = _locks.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            var folder = Folder(id);
+            if (!Directory.Exists(folder))
+            {
+                throw new KeyNotFoundException($"Project {id} not found.");
+            }
+            var trash = Directory.CreateDirectory(Path.Combine(dataDir, "trash")).FullName;
+            Directory.Move(folder, Path.Combine(trash, $"{SafeId(id)}-deleted-{DateTime.UtcNow:yyyyMMddHHmmss}"));
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<Project>> ListAsync(CancellationToken ct = default)
     {
         if (!Directory.Exists(_root))

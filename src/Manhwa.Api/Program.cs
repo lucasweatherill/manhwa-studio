@@ -485,6 +485,30 @@ projects.MapPut("/{id}/budget", (string id, StoryBudget req, ProjectStore store,
         ? Task.FromResult(Results.Problem("A budget can't be negative.", statusCode: 400))
         : Handle(() => store.UpdateAsync(id, p => p.BudgetUsd = req.BudgetUsd, ct)));
 
+// Deletes a story (moved to data/trash, so it can be restored by hand). Not while something is being made for it.
+projects.MapDelete("/{id}", async (string id, ProjectStore store, IServiceProvider sp, CancellationToken ct) =>
+{
+    var studio = sp.GetService<StudioService>();
+    if (studio is not null && (studio.IsRunning(id) || studio.QueueRunning(id)))
+    {
+        return Results.Problem("Something is being made for this story. Stop it or wait for it to finish, then delete.", statusCode: 400);
+    }
+    if (await store.GetAsync(id, ct) is { Queue.Status: "waiting" })
+    {
+        return Results.Problem("This story's part queue is waiting to carry on. Stop the queue on the Plan tab first.", statusCode: 400);
+    }
+    try
+    {
+        await store.DeleteAsync(id, ct);
+        owners.TryRemove(id, out _);
+        return Results.Ok(new { });
+    }
+    catch (KeyNotFoundException)
+    {
+        return Results.NotFound();
+    }
+});
+
 projects.MapPost("/{id}/duplicate", (string id, ProjectStore store, HttpContext ctx, CancellationToken ct) =>
     Handle(async () => await Own(store, await store.DuplicateAsync(id, ct), ctx, ct)));
 

@@ -91,12 +91,28 @@ export default function ProjectsPage() {
               >
                 Duplicate
               </button>
+              <button
+                type="button"
+                className={`${cardButton} hover:!border-red-400 hover:!text-red-700`}
+                title="Delete this story"
+                onClick={async () => {
+                  if (!confirm(`Delete "${p.title}"? Its settings, pictures, audio and videos are removed from the app.`)) return
+                  try {
+                    await projects.remove(p.id)
+                    setList((l) => l?.filter((x) => x.id !== p.id) ?? l)
+                  } catch (err) {
+                    setError((err as Error).message)
+                  }
+                }}
+              >
+                Delete
+              </button>
             </div>
             <a
               href={`#/p/${p.id}/story`}
               className="block rounded-xl border border-slate-200 bg-white p-4 hover:border-indigo-400"
             >
-              <div className="pr-48 font-semibold">{p.title}</div>
+              <div className="pr-64 font-semibold">{p.title}</div>
               <div className="text-sm text-slate-600">{p.genre}</div>
               {full[p.id] && (
                 <div className="mt-2 text-xs font-medium text-indigo-700">{projectProgress(full[p.id]).line}</div>
