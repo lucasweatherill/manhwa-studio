@@ -25,7 +25,8 @@ const narrationStyles = narrationGuide.map((n) => n.name)
 
 export default function StoryStep({ project, setProject, run }: StepProps) {
   const [form, setForm] = useState<StoryFields>({
-    title: project.title,
+    // A new story's default title shows as a grey placeholder, so typing replaces it.
+    title: project.title === 'Untitled story' ? '' : project.title,
     genre: project.genre,
     premise: project.premise,
     narrationStyle: project.narrationStyle,
@@ -51,7 +52,7 @@ export default function StoryStep({ project, setProject, run }: StepProps) {
     <div className="grid gap-6 lg:grid-cols-3">
       <div className="space-y-4 lg:col-span-2">
         <Field label="Title">
-          <input className={inputClass} value={form.title} onChange={(e) => set({ title: e.target.value })} />
+          <input className={inputClass} value={form.title} placeholder="Untitled story" onChange={(e) => set({ title: e.target.value })} />
         </Field>
         <div className="text-sm">
           <span className="mb-1 block font-medium text-slate-700">Genre and theme</span>
