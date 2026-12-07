@@ -59,7 +59,7 @@ export default function StyleStep({ project, run }: StepProps) {
   return (
     <div>
       {world?.world && world.hasPresets && (
-        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm">
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm" data-help="style-world">
           <p className="flex-1">
             <b>{world.world}</b> fan fiction: the 4 ready-made styles below suit this world, and the first (closest to the source's
             look) is picked by default. Draw samples to compare, or ask Opus for 4 more tailored to your premise.
@@ -77,7 +77,7 @@ export default function StyleStep({ project, run }: StepProps) {
           </Button>
         </div>
       )}
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3" data-help="style-suggest">
         <Button
           variant={project.styles.length ? 'secondary' : 'primary'}
           busy={busy === 'suggest'}
@@ -103,7 +103,7 @@ export default function StyleStep({ project, run }: StepProps) {
         <p className="mb-4 text-sm italic text-slate-500">Sample scene: {project.keyScene}</p>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-2" data-help="style-cards">
         {project.styles.map((s, i) => {
           const chosen = project.chosenStyle === i
           const draft = drafts[i]
@@ -165,7 +165,7 @@ export default function StyleStep({ project, run }: StepProps) {
         })}
       </div>
 
-      <div className="mt-6 rounded-xl border border-dashed border-slate-300 bg-white p-4">
+      <div className="mt-6 rounded-xl border border-dashed border-slate-300 bg-white p-4" data-help="style-own">
         <h3 className="mb-1 text-sm font-semibold">Add a preset style</h3>
         <p className="mb-2 text-xs text-slate-500">Adds it to the list above; then draw its sample like the others.</p>
         <div className="flex flex-wrap gap-2">

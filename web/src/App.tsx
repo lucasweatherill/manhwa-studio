@@ -7,7 +7,7 @@ import SpendingPage from './SpendingPage'
 import AccountPage from './AccountPage'
 import SignIn from './SignIn'
 import { Tour, tours } from './Tour'
-import { GUIDE_URL } from './guide'
+import HelpDrawer from './HelpDrawer'
 import { ActivityStrip, AlertsMenu, useActivity } from './activity'
 
 function useHash() {
@@ -50,6 +50,8 @@ function Shell({ me, setMe, signOut }: { me: Me; setMe: (m: Me) => void; signOut
   const route = useHash().split('?')[0].split('/')
   const activity = useActivity()
   const page = route[0] === 'p' && route[1] ? 'project' : route[0] === '' ? 'home' : null
+  // Which page's help the pull-out shows: a story's current tab, or the top-level page.
+  const helpPage = route[0] === 'p' && route[1] ? `project:${route[2] ?? 'story'}` : route[0] || 'home'
 
   useEffect(() => {
     api.status().then(setStatus).catch((e: Error) => setError(e.message))
@@ -75,6 +77,7 @@ function Shell({ me, setMe, signOut }: { me: Me; setMe: (m: Me) => void; signOut
   )
 
   return (
+    <div className={`transition-[padding] ${help ? 'lg:pr-[380px]' : ''}`}>
     <div className="mx-auto max-w-6xl px-6 py-8">
       <header className="mb-8 flex flex-wrap items-baseline justify-between gap-3">
         <a href="#/" className="text-2xl font-bold tracking-tight">
@@ -87,29 +90,14 @@ function Shell({ me, setMe, signOut }: { me: Me; setMe: (m: Me) => void; signOut
           <span data-tour="nav-alerts">
             <AlertsMenu alerts={activity.alerts} setAlerts={activity.setAlerts} />
           </span>
-          <div className="relative" data-tour="nav-help">
-            <button className="text-sm font-medium text-slate-600 hover:text-slate-900" onClick={() => setHelp(!help)}>
-              Help
-            </button>
-            {help && (
-              <div className="absolute right-0 z-20 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-2 text-sm shadow-lg">
-                <a className="block rounded px-3 py-2 hover:bg-slate-50" href={GUIDE_URL} target="_blank" rel="noreferrer" onClick={() => setHelp(false)}>
-                  User guide ↗
-                </a>
-                {page && (
-                  <button
-                    className="block w-full rounded px-3 py-2 text-left hover:bg-slate-50"
-                    onClick={() => {
-                      setHelp(false)
-                      setTour(page)
-                    }}
-                  >
-                    Tour of this page
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          <button
+            data-tour="nav-help"
+            className={`text-sm font-medium ${help ? 'text-indigo-700' : 'text-slate-600 hover:text-slate-900'}`}
+            onClick={() => setHelp(!help)}
+            title="Explains each part of this page"
+          >
+            Help
+          </button>
           {nav('#/account', me.username, route[0] === 'account')}
           <button
             className="text-sm text-slate-500 hover:text-slate-900"
@@ -153,6 +141,22 @@ function Shell({ me, setMe, signOut }: { me: Me; setMe: (m: Me) => void; signOut
       )}
 
       {tour && tours[tour] && <Tour key={tour} steps={tours[tour]} onClose={closeTour} />}
+      {help && (
+        <HelpDrawer
+          key={helpPage}
+          page={helpPage}
+          onClose={() => setHelp(false)}
+          onTour={
+            page
+              ? () => {
+                  setHelp(false)
+                  setTour(page)
+                }
+              : undefined
+          }
+        />
+      )}
+    </div>
     </div>
   )
 }

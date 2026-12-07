@@ -74,7 +74,7 @@ export default function EpisodeStep(props: StepProps) {
   return (
     <div>
       <div className="grid gap-4 md:grid-cols-2">
-        <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <section className="rounded-xl border border-slate-200 bg-white p-4" data-help="ep-ready">
           <h3 className="mb-3 font-semibold">Ready to make an episode?</h3>
           <ul className="space-y-1 text-sm">
             {checks.filter((c) => !c.hidden).map((c) => (
@@ -93,7 +93,7 @@ export default function EpisodeStep(props: StepProps) {
           </p>
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <section className="rounded-xl border border-slate-200 bg-white p-4" data-help="ep-make">
           <h3 className="mb-3 font-semibold">Make it</h3>
           <div className="mb-4 inline-flex rounded-lg bg-slate-100 p-1 text-sm">
             {[
@@ -162,7 +162,7 @@ export default function EpisodeStep(props: StepProps) {
       </div>
 
       {episodes.length > 0 && (
-        <div className="mt-6 flex flex-wrap items-center gap-2">
+        <div className="mt-6 flex flex-wrap items-center gap-2" data-help="ep-show">
           <span className="text-sm font-medium text-slate-600">Show:</span>
           {episodes.map((e) => (
             <button

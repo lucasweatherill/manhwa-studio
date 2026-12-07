@@ -104,7 +104,7 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
 
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3" data-help="chars-toolbar">
         <Button
           variant={cast.length ? 'secondary' : 'primary'}
           busy={busy === 'suggest'}
@@ -142,7 +142,7 @@ export default function CharactersStep({ project, setProject, run }: StepProps) 
         story's theme.
       </p>
 
-      <div className="space-y-4">
+      <div className="space-y-4" data-help="chars-cards">
         {cast.map((c, i) => (
           <article key={c.id} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-[220px_1fr]">
             <div>
@@ -491,7 +491,7 @@ function PronunciationSection({ project, setProject, run }: StepProps) {
   }
 
   return (
-    <section className="mt-8 rounded-xl border border-slate-200 bg-white p-4">
+    <section className="mt-8 rounded-xl border border-slate-200 bg-white p-4" data-help="chars-pronunciation">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
         <h3 className="font-semibold">Pronunciation</h3>
         <SaveBadge state={dirty ? saveState : 'saved'} />
@@ -609,7 +609,7 @@ function VoicesSection({
   const voiced = cast.filter((c) => c.voice).length
 
   return (
-    <section className="mt-8 rounded-xl border border-slate-200 bg-white p-4">
+    <section className="mt-8 rounded-xl border border-slate-200 bg-white p-4" data-help="chars-voices">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
         <h3 className="font-semibold">Character voices</h3>
         <label className="flex items-center gap-2 text-sm">

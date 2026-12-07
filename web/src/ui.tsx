@@ -25,9 +25,9 @@ export function Button({
   )
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Field({ label, hint, help, children }: { label: string; hint?: string; help?: string; children: ReactNode }) {
   return (
-    <label className="block text-sm">
+    <label className="block text-sm" data-help={help}>
       <span className="mb-1 block font-medium text-slate-700">{label}</span>
       {children}
       {hint && <span className="mt-1 block text-xs text-slate-500">{hint}</span>}

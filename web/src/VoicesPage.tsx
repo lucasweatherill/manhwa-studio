@@ -107,7 +107,7 @@ export default function VoicesPage() {
   }
 
   return (
-    <section>
+    <section data-help="voices-list">
       <div className="mb-6">
         <h2 className="text-xl font-semibold">Narrator voice</h2>
         <p className="mt-1 text-sm text-slate-600">
@@ -117,7 +117,7 @@ export default function VoicesPage() {
         <p className="mt-2 text-sm italic text-slate-500">Sample line: "{list.sampleText}"</p>
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3" data-help="voices-tools">
         <input
           className="w-64 rounded-lg border border-slate-300 px-3 py-2 text-sm"
           placeholder="Filter by name, language, gender..."

@@ -96,7 +96,7 @@ export default function FinalStep({ project, setProject, run }: StepProps) {
   return (
     <div className="space-y-6">
       {/* 1. Join the parts */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <section className="rounded-xl border border-slate-200 bg-white p-4" data-help="final-join">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="max-w-2xl">
             <h3 className="font-semibold">1. Join the parts</h3>
@@ -216,7 +216,7 @@ export default function FinalStep({ project, setProject, run }: StepProps) {
       </section>
 
       {/* 2. YouTube details */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <section className="rounded-xl border border-slate-200 bg-white p-4" data-help="final-kit">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="max-w-2xl">
             <h3 className="font-semibold">2. YouTube title, description and tags</h3>
@@ -279,7 +279,7 @@ export default function FinalStep({ project, setProject, run }: StepProps) {
       </section>
 
       {/* 3. Thumbnail */}
-      <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <section className="rounded-xl border border-slate-200 bg-white p-4" data-help="final-thumb">
         <h3 className="font-semibold">3. Thumbnail</h3>
         <p className="text-sm text-slate-600">
           Drawn in your art style with your main characters' portraits as references, at 2K (16:9).
@@ -341,7 +341,7 @@ function SequelSection({ project, run }: Pick<StepProps, 'project' | 'run'>) {
   const [busy, setBusy] = useState(false)
   const next = (project.previously?.season ?? 1) + 1
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4">
+    <section className="rounded-xl border border-slate-200 bg-white p-4" data-help="final-next">
       <h3 className="font-semibold">4. What's next</h3>
       <p className="text-sm text-slate-600">
         Start season {next} as a new story: same genre, settings, art style and characters, each in their look from the end of

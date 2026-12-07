@@ -74,7 +74,7 @@ export default function SpendingPage() {
     <div className="space-y-6">
       {error && <ErrorBox message={error} onClose={() => setError(null)} />}
 
-      <section className="grid gap-4 sm:grid-cols-3">
+      <section className="grid gap-4 sm:grid-cols-3" data-help="spend-stats">
         <Stat label="Today" value={usd(data.today)} note={data.dailyCapUsd != null ? `of ${usd(data.dailyCapUsd)} cap` : 'no cap set'} />
         <Stat label="Last 7 days" value={usd(data.week)} />
         <Stat label="All stories" value={usd(data.stories.reduce((t, s) => t + s.spent, 0))} note="since each story began" />
@@ -97,7 +97,7 @@ export default function SpendingPage() {
       )}
 
       <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="mb-1 text-lg font-semibold">Limits</h2>
+        <h2 className="mb-1 text-lg font-semibold" data-help="spend-limits">Limits</h2>
         <p className="mb-4 text-sm text-slate-600">
           The cap stops paid calls for the rest of the day once reached; a job that hits it stops and keeps what it made.
           Free models are never blocked. Leave a box empty for no limit.
@@ -119,7 +119,7 @@ export default function SpendingPage() {
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="mb-3 text-lg font-semibold">Last 14 days</h2>
+        <h2 className="mb-3 text-lg font-semibold" data-help="spend-chart">Last 14 days</h2>
         <div className="flex h-32 items-end gap-1">
           {data.days.map((d) => (
             <div key={d.day} className="flex flex-1 flex-col items-center gap-1" title={`${d.day}: ${usd(d.cost)}`}>
@@ -130,13 +130,13 @@ export default function SpendingPage() {
         </div>
       </section>
 
-      <div className="grid gap-6 md:grid-cols-2">
+      <div className="grid gap-6 md:grid-cols-2" data-help="spend-breakdown">
         <Breakdown title="By kind of work" rows={data.byKind} label={(n) => KIND_LABEL[n] ?? n} />
         <Breakdown title="By model" rows={data.byModel} label={(n) => n} />
       </div>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="mb-1 text-lg font-semibold">By story</h2>
+        <h2 className="mb-1 text-lg font-semibold" data-help="spend-stories">By story</h2>
         <p className="mb-3 text-sm text-slate-600">
           A budget stops paid calls for that story once its total reaches it. The kinds split only covers spending since
           this page was added.

@@ -14,7 +14,7 @@ export const tours: Record<string, TourStep[]> = {
     { target: 'nav-voices', title: 'Pick the narrator', body: 'Listen to the voices and choose the narrator. The default voice model is free (about 50 recordings a day), so test runs cost almost nothing for voice.' },
     { target: 'nav-spending', title: 'Keep spending under control', body: 'Pictures and writing cost money (typically a few cents per test episode). Set a daily cap, an "ask me first" amount and per-story budgets here. Every button that costs money shows an estimate first.' },
     { target: 'nav-alerts', title: 'Get told when it is done', body: 'Making a full part takes a few minutes. Turn on a sound or desktop notification, and a strip at the top shows progress and time left for everything running.' },
-    { target: 'nav-help', title: 'Help is always here', body: 'Open the user guide for every step and setting, or replay these tours. Now create your first story: the story page will show you the steps.' },
+    { target: 'nav-help', title: 'Help is always here', body: 'Click Help on any page for a pull-out that explains each part of that page, with the full user guide and these tours one click away. Now create your first story: the story page will show you the steps.' },
   ],
   project: [
     { target: 'tabs', title: 'Seven steps, left to right', body: 'Story, Art style, Characters, Voice, Plan, Episode, Final video. A tick shows a step is done. You can go back to any step at any time.' },

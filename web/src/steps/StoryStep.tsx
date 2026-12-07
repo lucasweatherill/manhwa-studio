@@ -51,10 +51,10 @@ export default function StoryStep({ project, setProject, run }: StepProps) {
   return (
     <div className="grid gap-6 lg:grid-cols-3">
       <div className="space-y-4 lg:col-span-2">
-        <Field label="Title">
+        <Field label="Title" help="story-title">
           <input className={inputClass} value={form.title} placeholder="Untitled story" onChange={(e) => set({ title: e.target.value })} />
         </Field>
-        <div className="text-sm">
+        <div className="text-sm" data-help="story-genre">
           <span className="mb-1 block font-medium text-slate-700">Genre and theme</span>
           <GenrePicker
             value={form.genre}
@@ -63,9 +63,9 @@ export default function StoryStep({ project, setProject, run }: StepProps) {
           />
           <span className="mt-1 block text-xs text-slate-500">The art style samples and character outfits are based on this.</span>
         </div>
-        <ContentPicker value={form.content} onChange={(content) => set({ content })} />
+        <div data-help="story-content"><ContentPicker value={form.content} onChange={(content) => set({ content })} /></div>
         {project.previously && <PreviouslyPanel project={project} setProject={setProject} previously={project.previously} />}
-        <Field label="Premise" hint="A paragraph is enough: who, where, what goes wrong, what's at stake.">
+        <Field label="Premise" help="story-premise" hint="A paragraph is enough: who, where, what goes wrong, what's at stake.">
           <textarea
             className={`${inputClass} h-40`}
             value={form.premise}
@@ -73,7 +73,7 @@ export default function StoryStep({ project, setProject, run }: StepProps) {
             placeholder="A disgraced starship pilot is given one last mission: fly a stolen prototype through a blockade..."
           />
         </Field>
-        <Field label="Narration style">
+        <Field label="Narration style" help="story-narration">
           <Combo listId="narration" value={form.narrationStyle} options={narrationStyles} onChange={(narrationStyle) => set({ narrationStyle })} />
         </Field>
         {(() => {
@@ -85,7 +85,7 @@ export default function StoryStep({ project, setProject, run }: StepProps) {
             </div>
           ) : null
         })()}
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 gap-4" data-help="story-length">
           <Field label="Story length (spoken minutes, up to 600)">
             <input
               type="number"
@@ -112,7 +112,7 @@ export default function StoryStep({ project, setProject, run }: StepProps) {
         </Button>
         <span className="ml-3"><SaveBadge state={saveState} /></span>
       </div>
-      <aside className="h-fit rounded-xl border border-slate-200 bg-white p-4 text-sm">
+      <aside className="h-fit rounded-xl border border-slate-200 bg-white p-4 text-sm" data-help="story-summary">
         <h3 className="mb-2 font-semibold">This episode</h3>
         <dl className="space-y-1 text-slate-700">
           <div className="flex justify-between"><dt>Narration</dt><dd>~{words.toLocaleString()} words at 150 wpm</dd></div>

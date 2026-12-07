@@ -35,7 +35,7 @@ export default function EpisodeView({
     : ''
   const [reading, setReading] = useState(false)
   return (
-    <section className="mt-6">
+    <section className="mt-6" data-help="ep-view">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="text-lg font-semibold">
             {heading ?? ep.title ?? (ep.mode === 'test' ? 'Test episode' : ep.mode === 'part' ? `Part ${ep.part}` : 'Full episode')}

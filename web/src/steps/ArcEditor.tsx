@@ -74,7 +74,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
   const changes = project.characters.flatMap((c) => c.stages.map((s) => ({ c, s })))
 
   return (
-    <section className="mb-6 rounded-xl border border-slate-200 bg-white p-4">
+    <section className="mb-6 rounded-xl border border-slate-200 bg-white p-4" data-help="plan-arc">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-2xl">
           <h3 className="font-semibold">Story arc</h3>
@@ -205,7 +205,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
             </div>
           )}
 
-          <div className="mb-4 grid gap-3 md:grid-cols-2">
+          <div className="mb-4 grid gap-3 md:grid-cols-2" data-help="plan-logline">
             <Field label="Logline">
               <input className={inputClass} value={arc.logline} onChange={(e) => setArc({ ...arc, logline: e.target.value })} />
             </Field>
@@ -221,7 +221,7 @@ export default function ArcEditor({ project, setProject, run }: StepProps) {
 
           <Timeline project={project} arc={arc} setArc={setArc} busy={busy} act={act} mins={mins} />
 
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2" data-help="plan-outline">
             <h4 className="font-semibold">Outline</h4>
             <div className="flex rounded-lg border border-slate-200 text-sm">
               {[
@@ -695,7 +695,7 @@ function MakeAllParts({ project, run }: StepProps) {
   }
 
   return (
-    <div className="mt-4 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 text-sm">
+    <div className="mt-4 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 text-sm" data-help="plan-makeall">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-3xl">
           <p className="font-semibold">Make all parts</p>
@@ -852,7 +852,7 @@ function Editor(props: {
   const setState = (n: ReviewNote, state: string) => act(`note-${n.id}`, () => projects.setNoteStates(id, { [n.id]: state }))
 
   return (
-    <div className="mt-4 rounded-lg border border-slate-200 p-3 text-sm">
+    <div className="mt-4 rounded-lg border border-slate-200 p-3 text-sm" data-help="plan-editor">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-3xl">
           <p className="font-semibold">Ask the editor</p>
@@ -1031,7 +1031,7 @@ function Timeline(props: {
   )
 
   return (
-    <div className="mb-4 rounded-lg border border-slate-200 p-3">
+    <div className="mb-4 rounded-lg border border-slate-200 p-3" data-help="plan-timeline">
       <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
         <div className="max-w-3xl">
           <p className="font-semibold">Timeline</p>
