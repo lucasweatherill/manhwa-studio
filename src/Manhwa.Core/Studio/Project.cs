@@ -150,8 +150,16 @@ public sealed class Character
     public string Describe() => Describe(Outfit);
 
     /// <summary>The visual description with a given outfit.</summary>
-    public string Describe(string? outfit) =>
-        $"{Name}: {Age}-year-old {Race} {Sex.ToLowerInvariant()}, {HeightWord} ({HeightCm} cm), {BodyStyle.ToLowerInvariant()} build, " +
+    public string Describe(string? outfit) => $"{Name}: {Look(outfit)}";
+
+    /// <summary>
+    /// The look alone, without the name, for image prompts: image providers block famous character and real-person
+    /// names, and the reference portraits already carry identity.
+    /// </summary>
+    public string Look() => Look(Outfit);
+
+    public string Look(string? outfit) =>
+        $"a {Age}-year-old {Race} {Sex.ToLowerInvariant()}, {HeightWord} ({HeightCm} cm), {BodyStyle.ToLowerInvariant()} build, " +
         $"{HairColour.ToLowerInvariant()} hair, {EyeColour.ToLowerInvariant()} eyes" +
         (string.IsNullOrWhiteSpace(Traits) ? "" : $", {Traits.Trim()}") +
         (string.IsNullOrWhiteSpace(outfit) ? "" : $", wearing {outfit.Trim()}");

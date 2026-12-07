@@ -80,7 +80,7 @@ public sealed class StudioService(
         var p = await Load(id, ct);
         var style = index >= 0 && index < p.Styles.Count ? p.Styles[index] : throw new ArgumentException("No such style.");
         var prompt = $"{style.Prompt}. Scene: {p.KeyScene ?? p.Premise}. {Prompts.Guard(p.Content)}";
-        var img = await client.ImageAsync(models.ImageModel, prompt, "16:9", "1K", "low", null, ct);
+        var img = await DrawSafeAsync(p, prompt, "16:9", "1K", "low", null, ct);
         var file = $"style-{index}-{Stamp()}.png";
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
         return await store.UpdateAsync(id, x =>
@@ -166,9 +166,9 @@ public sealed class StudioService(
 
         var refs = style.SampleFile is { } sample ? new List<string> { await DataUrl(id, sample, ct) } : null;
         var prompt =
-            $"{style.Prompt}. Character reference portrait of {c.Describe()}. Upper body, facing the viewer, neutral expression, " +
+            $"{style.Prompt}. Character reference portrait of {c.Look()}. Upper body, facing the viewer, neutral expression, " +
             $"plain light grey background, drawn in the same art style as the reference image. {Prompts.Guard(p.Content, c.Age < 18)}";
-        var img = await client.ImageAsync(models.ImageModel, prompt, "3:4", "1K", "low", refs, ct);
+        var img = await DrawSafeAsync(p, prompt, "3:4", "1K", "low", refs, ct);
         var file = $"portrait-{c.Id}-{Stamp()}.png";
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
         cost += img.CostUsd;
@@ -245,7 +245,7 @@ public sealed class StudioService(
         if (page == "poses")
         {
             prompt =
-                $"{style.Prompt}. Character model sheet of {c.Describe()}. The same person as the first reference image, " +
+                $"{style.Prompt}. Character model sheet of {c.Look()}. The same person as the first reference image, " +
                 "in the art style of the second. Plain light grey background, evenly spaced, no overlap. " +
                 "Top row: full-body turnaround, front view, three-quarter view, side view and back view, standing relaxed. " +
                 "Bottom left: six head-and-shoulders expressions: neutral, smiling, angry, shocked, sad, determined. " +
@@ -262,7 +262,7 @@ public sealed class StudioService(
             var list = string.Join("; ", outfits.Select((o, i) => $"{i + 1}) {o.Description}"));
             prompt =
                 $"{style.Prompt}. Outfit sheet: {outfits.Count} full-body front views of the same character standing side by side, " +
-                $"left to right, each wearing a different outfit: {list}. Character: {c.Describe(null)}. " +
+                $"left to right, each wearing a different outfit: {list}. Character: {c.Look(null)}. " +
                 "The same person as the first reference image, in the art style of the second. Identical face, hair and body " +
                 $"proportions in every figure, neutral standing pose, plain light grey background, evenly spaced. {Prompts.Guard(p.Content, c.Age < 18)}";
         }
@@ -271,7 +271,7 @@ public sealed class StudioService(
             throw new ArgumentException("Page must be poses or outfits.");
         }
 
-        var img = await client.ImageAsync(models.ImageModel, prompt, "16:9", "2K", "low", refs, ct);
+        var img = await DrawSafeAsync(p, prompt, "16:9", "2K", "low", refs, ct);
         var file = $"sheet-{page}-{c.Id}-{Stamp()}.png";
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
         return await store.UpdateAsync(id, x =>
@@ -308,11 +308,11 @@ public sealed class StudioService(
             refs.Add(await DataUrl(id, sample, ct));
         }
         var prompt =
-            $"{style.Prompt}. Character reference portrait of {c.Describe()}, later in the story: {stage.Changes}. " +
+            $"{style.Prompt}. Character reference portrait of {c.Look()}, later in the story: {stage.Changes}. " +
             "Clearly the same person as the first reference image (same face shape, eye colour and identity), with these changes " +
             "shown clearly. Upper body, facing the viewer, neutral expression, plain light grey background, in the art style of " +
             $"the second reference image. {Prompts.Guard(p.Content, c.Age < 18)}";
-        var img = await client.ImageAsync(models.ImageModel, prompt, "3:4", "1K", "low", refs, ct);
+        var img = await DrawSafeAsync(p, prompt, "3:4", "1K", "low", refs, ct);
         var file = $"stage-{c.Id}-{stage.Id}-{Stamp()}.png";
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
         return await store.UpdateAsync(id, x =>
@@ -1105,12 +1105,13 @@ public sealed class StudioService(
                 : null) ?? c.Outfit;
         var who = inPanel.Count == 0
             ? ""
-            : " Characters: " + string.Join("; ", inPanel.Select(c =>
-                c.Describe(OutfitFor(c)) + (c.StageAt(panel.Part) is { } st ? $", now changed: {st.Changes}" : ""))) +
+            : " Characters, in the same order as their reference portraits: " + string.Join("; ", inPanel.Select((c, k) =>
+                $"character {k + 1} is {c.Look(OutfitFor(c))}" + (c.StageAt(panel.Part) is { } st ? $", now changed: {st.Changes}" : ""))) +
               ". Each character must match their reference portrait (face, hair, body); clothing as described.";
-        var prompt = $"{style.Prompt}. {panel.Shot} shot. {panel.ImagePrompt}.{who} {Prompts.ReferenceUse}{Prompts.Guard(p.Content, inPanel.Any(c => c.Age < 18))}";
+        var scene = WithoutNames(panel.ImagePrompt, p.Characters, inPanel);
+        var prompt = $"{style.Prompt}. {panel.Shot} shot. {scene}.{who} {Prompts.ReferenceUse}{Prompts.Guard(p.Content, inPanel.Any(c => c.Age < 18))}";
         var quality = inPanel.Count >= 2 ? "high" : "low";
-        var img = await WithRetry(() => client.ImageAsync(models.ImageModel, prompt, "16:9", "1K", quality, refs));
+        var img = await WithRetry(() => DrawSafeAsync(p, prompt, "16:9", "1K", quality, refs));
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes);
         return img.CostUsd;
     }
@@ -1405,7 +1406,8 @@ public sealed class StudioService(
         {
             refs.Add(await DataUrl(id, c.PortraitFile!, ct));
         }
-        var who = cast.Count == 0 ? "" : " Characters: " + string.Join("; ", cast.Select(c => c.Describe(null))) +
+        idea = WithoutNames(idea, p.Characters, cast);
+        var who = cast.Count == 0 ? "" : " Characters, in the order of their reference portraits: " + string.Join("; ", cast.Select(c => c.Look(null))) +
                   ". Each must match their reference portrait.";
         var text = string.IsNullOrWhiteSpace(f?.ThumbnailText)
             ? " No text or lettering."
@@ -1413,7 +1415,7 @@ public sealed class StudioService(
         var prompt = $"{style.Prompt}. YouTube thumbnail: one dramatic, high-contrast image with a clear focal point, vivid " +
                      $"colour and strong emotion, readable at small size. {idea}.{who}{text} {Prompts.ReferenceUse}" +
                      Prompts.Guard(p.Content, cast.Any(c => c.Age < 18));
-        var img = await WithRetry(() => client.ImageAsync(models.ImageModel, prompt, "16:9", "2K", "high", refs));
+        var img = await WithRetry(() => DrawSafeAsync(p, prompt, "16:9", "2K", "high", refs));
         var file = $"thumbnail-{Stamp()}.png";
         await File.WriteAllBytesAsync(store.FilePath(id, file), img.Bytes, ct);
         return await store.UpdateAsync(id, x =>
@@ -2355,6 +2357,116 @@ public sealed class StudioService(
                 await Task.Delay(TimeSpan.FromSeconds(ex.Status == 429 ? 65 : 5));
             }
         }
+    }
+
+    /// <summary>
+    /// Replaces character names in an image description with "character N" (their order among the references) or
+    /// "a person", since image providers block famous character and real-person names.
+    /// </summary>
+    private static string WithoutNames(string text, IEnumerable<Character> all, IList<Character> inPicture)
+    {
+        foreach (var c in all.Where(c => c.Name.Trim().Length >= 3).OrderByDescending(c => c.Name.Length))
+        {
+            var k = inPicture.IndexOf(c);
+            var label = k >= 0 ? $"character {k + 1}" : "a person";
+            var names = new[] { c.Name.Trim() }
+                .Concat(c.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(w => w.Length >= 3))
+                .Distinct();
+            foreach (var n in names)
+            {
+                text = System.Text.RegularExpressions.Regex.Replace(
+                    text, $@"\b{System.Text.RegularExpressions.Regex.Escape(n)}('s)?\b",
+                    m => m.Groups[1].Success ? label + "'s" : label,
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            }
+        }
+        return text;
+    }
+
+    private static bool IsModeration(OpenRouterException ex) =>
+        ex.Status == 400 && ex.Body.Contains("moderation", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Draws a picture. If the image provider's safety filter blocks it, a cheap model rewords the request (no names,
+    /// nothing a filter flags, same scene and style) and it is tried again, then once more without the reference
+    /// images. If it is still blocked, the error lists the likely causes in this story.
+    /// </summary>
+    private async Task<ImageResult> DrawSafeAsync(
+        Project p, string prompt, string aspect, string resolution, string quality, IReadOnlyList<string>? refs, CancellationToken ct = default)
+    {
+        try
+        {
+            return await client.ImageAsync(models.ImageModel, prompt, aspect, resolution, quality, refs, ct);
+        }
+        catch (OpenRouterException ex) when (IsModeration(ex))
+        {
+            Console.WriteLine($"  (image blocked by the provider's content filter; rewording. Prompt was: {prompt})");
+        }
+        decimal extra = 0;
+        var reworded = prompt;
+        try
+        {
+            var (json, cost) = await ChatJsonAsync(
+                "An image model's strict safety filter refused this prompt. Rewrite it so the filter accepts it while keeping the " +
+                "same scene, composition, art style, characters' looks and mood. Remove any names of real people, celebrities, " +
+                "franchises, brands or well-known fictional characters, and any words that hint at them; describe people only by " +
+                "appearance. Remove nudity, sexualised or suggestive details, gore and graphic injury; keep anyone who may be under 18 " +
+                "fully clothed and in an innocent context. Reply with one JSON object only: {\"prompt\": string}.",
+                prompt, ct, maxTokens: 1500);
+            extra += cost;
+            reworded = Str(json["prompt"]) is { Length: > 20 } r ? r : prompt;
+        }
+        catch (Exception e) when (e is InvalidOperationException or OpenRouterException or HttpRequestException)
+        {
+            // Rewording failed; try the remaining fallbacks with the original prompt.
+        }
+        foreach (var useRefs in new[] { true, false })
+        {
+            try
+            {
+                var img = await client.ImageAsync(models.ImageModel, reworded, aspect, resolution, quality, useRefs ? refs : null, ct);
+                Console.WriteLine($"  (reworded picture accepted{(useRefs ? "" : " without reference images")})");
+                return img with { CostUsd = img.CostUsd + extra };
+            }
+            catch (OpenRouterException ex) when (IsModeration(ex))
+            {
+                if (refs is not { Count: > 0 })
+                {
+                    break;
+                }
+            }
+        }
+        throw new InvalidOperationException(BlockedMessage(p, prompt));
+    }
+
+    private static string BlockedMessage(Project p, string prompt)
+    {
+        var causes = new List<string>();
+        if (FandomStyles.WorldOf(p.Genre) is { } world)
+        {
+            causes.Add($"a character named after someone from {world} (rename them, or describe them without the name), " +
+                       "or a look that copies a famous character or actor too closely");
+        }
+        else
+        {
+            causes.Add("a character named after a famous person or character (rename them)");
+        }
+        if (p.Characters.Any(c => c.Age < 18) && (!p.Content.YouTubeSafe || p.Content.Romance != "none" || p.Content.RevealingOutfits))
+        {
+            causes.Add("a character under 18 in a story with mature settings (raise their age, or turn the mature options off)");
+        }
+        if (p.Content.RevealingOutfits || p.Content.Romance == "explicit")
+        {
+            causes.Add("revealing outfits or explicit romance (turn those off on the Story tab)");
+        }
+        if (p.Content.GraphicViolence)
+        {
+            causes.Add("graphic violence or injuries in the description (soften the picture description)");
+        }
+        causes.Add("words in the character traits, outfit or picture description that suggest nudity, injury or a real person");
+        return "The picture model's safety filter (Black Forest Labs) blocked this picture, even after the app reworded it " +
+               "and tried without reference images. The provider gives no reason. Likely causes here: " +
+               string.Join("; ", causes) + ".";
     }
 
     private async Task<Project> Load(string id, CancellationToken ct) =>
